@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# admin's `npm test` does `rm -rf dist-test && tsc` on every run, so this is pure
+# throwaway output — tracking it dirties the tree after each test run.
+dist-test/
 build/
 *.tsbuildinfo
 .env
