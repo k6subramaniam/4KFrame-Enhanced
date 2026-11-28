@@ -18,6 +18,14 @@ This directory holds the thin per-platform wrappers.
 - Tizen apps are HTML5/JS. `packaging/tizen/config.xml` points the app at the display.
 - Package with Tizen Studio (`tizen build-web` / `tizen package -t wgt`) or load the
   display URL in the TV browser for a quick start.
+- **Remote keys.** The D-pad, Enter and Return reach the page either way, and the display
+  maps them to prev/next (▲/▼), seek-or-navigate (◀/▶), play-pause (OK) and the on-screen
+  controls (Return). The remote's ⏯ / ⏮ / ⏭ / Ch▲▼ buttons only reach a **packaged app**:
+  Samsung withholds them until `tizen.tvinputdevice.registerKey()` claims them, which needs
+  the `tv.inputdevice` privilege already declared in `config.xml`. In the TV's own browser
+  those buttons stay with the system and the D-pad is the whole interface.
+- Open the display with `?debug=1` to see each press as `key / code / keyCode -> action`,
+  which is the only way to tell from the couch what a given set actually sends.
 
 ## Android TV
 - `packaging/androidtv` is a thin Trusted Web Activity / WebView wrapper around the

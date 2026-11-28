@@ -22,15 +22,24 @@ interface CafLoadRequestData {
   currentTime?: number;
   media: CafMediaInformation;
 }
+/** The MessageType members this receiver intercepts; CAF defines many more. */
+interface CafMessageTypes {
+  PAUSE: string;
+  PLAY: string;
+  QUEUE_PREV: string;
+  QUEUE_NEXT: string;
+}
 interface CafMessages {
   MediaInformation: new () => CafMediaInformation;
   LoadRequestData: new () => CafLoadRequestData;
+  MessageType?: CafMessageTypes;
 }
 interface CafPlayerManager {
   load(loadRequest: CafLoadRequestData): Promise<void>;
   pause(): void;
   play(): void;
   seek(seekTime: number): void;
+  setMessageInterceptor?(type: string, interceptor: (request: unknown) => unknown): void;
 }
 interface CafReceiverOptions {
   adBreakPreloadTime?: number;
@@ -215,6 +224,39 @@ function routeVideoSourcesThroughCaf(
   route();
 }
 
+/**
+ * Bridge the Cast transport controls onto the slideshow.
+ *
+ * A sender's Play/Pause/Next — whether from the phone's cast dialog, a TV remote on a
+ * Chromecast-built-in set, or a Google Home speaker — arrives as a CAF media message, never
+ * as a key event, and CAF would otherwise apply it to the <video> element alone. That
+ * pauses one clip while the slideshow keeps rotating underneath it.
+ *
+ * Each interceptor returns the request untouched, so CAF still does its own job; this only
+ * copies the intent onto the frame's control protocol.
+ */
+function forwardCastTransportControls(
+  playerManager: CafPlayerManager,
+  messages: CafMessages,
+  forward: (msg: ControlMessage) => void,
+): void {
+  const types = messages.MessageType;
+  if (!types || typeof playerManager.setMessageInterceptor !== 'function') return;
+  const bridge: [string | undefined, ControlMessage][] = [
+    [types.PAUSE, { type: 'pause' }],
+    [types.PLAY, { type: 'resume' }],
+    [types.QUEUE_PREV, { type: 'previous' }],
+    [types.QUEUE_NEXT, { type: 'next' }],
+  ];
+  for (const [type, msg] of bridge) {
+    if (!type) continue;
+    playerManager.setMessageInterceptor(type, (request) => {
+      forward(msg);
+      return request;
+    });
+  }
+}
+
 export function initCastReceiver(
   mediaElement: HTMLMediaElement,
   forward: (msg: ControlMessage) => void,
@@ -233,6 +275,7 @@ export function initCastReceiver(
       const ctx = ctor.getInstance();
       const playerManager = ctx.getPlayerManager();
       routeVideoSourcesThroughCaf(mediaElement, playerManager, messages);
+      forwardCastTransportControls(playerManager, messages, forward);
       ctx.addCustomMessageListener(CAST_NAMESPACE, (event) => {
         const msg = parseControl(event.data);
         if (msg) forward(msg);

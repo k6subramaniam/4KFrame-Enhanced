@@ -29,6 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
+import { describeRemoteKey, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const video = document.getElementById('video') as HTMLVideoElement;
@@ -82,6 +83,8 @@ let videoRetryItemId: string | null = null;
 let videoRetryCount = 0;
 let videoSkipTimer: ReturnType<typeof window.setTimeout> | undefined;
 let displayMediaToken: string | undefined;
+/** `?debug=1` — the on-screen diagnostics panel, and the key log that feeds it. */
+const debugEnabled = new URLSearchParams(window.location.search).has('debug');
 const PLAYBACK_REPORT_INTERVAL_MS = 1_000;
 const DISPLAY_HEARTBEAT_MS = 5_000;
 const VIDEO_SEEK_SECONDS = 10;
@@ -612,6 +615,23 @@ function layoutVideo(item: MediaItem): void {
 }
 
 /**
+ * The last few remote presses, for the `?debug=1` panel.
+ *
+ * TV remotes identify their buttons inconsistently and a TV browser has no devtools, so the
+ * only way to find out what a given set actually sends — and whether it sends the media
+ * keys at all, or keeps them for itself — is to print it on the screen.
+ */
+const REMOTE_KEY_LOG_SIZE = 6;
+const recentRemoteKeys: string[] = [];
+let tizenRegisteredKeys: string[] = [];
+
+function noteRemoteKey(event: KeyboardEvent): void {
+  if (!debugEnabled) return; // the log is only ever read by the debug panel
+  recentRemoteKeys.unshift(describeRemoteKey(event));
+  recentRemoteKeys.length = Math.min(recentRemoteKeys.length, REMOTE_KEY_LOG_SIZE);
+}
+
+/**
  * On-screen video diagnostics, enabled with `?debug=1`.
  *
  * A TV browser has no devtools, so the numbers needed to tell these cases apart have to be
@@ -621,7 +641,7 @@ function layoutVideo(item: MediaItem): void {
  *   opacity 0 / visible=false  -> it is playing but hidden
  */
 function initVideoDiagnostics(): void {
-  if (!new URLSearchParams(window.location.search).has('debug')) return;
+  if (!debugEnabled) return;
   const panel = document.createElement('pre');
   panel.id = 'debug-panel';
   document.body.appendChild(panel);
@@ -649,6 +669,9 @@ function initVideoDiagnostics(): void {
         + ` blank=${glVideoBlankSamples}/${glVideoSamplesTaken}`
         + ` pump=${videoFramePumpHandle ? 'on' : 'off'}`
         + ` tick=${paintTickTimer === undefined ? 'off' : 'on'}`,
+      `tizen     registered=${tizenRegisteredKeys.length ? tizenRegisteredKeys.join(',') : '(none — not a Tizen app)'}`,
+      'keys      key / code / keyCode -> action',
+      ...(recentRemoteKeys.length ? recentRemoteKeys.map((line) => `          ${line}`) : ['          (press a remote button)']),
     ].join('\n');
   };
   tick();
@@ -1249,15 +1272,17 @@ function exitControlFocus(): void {
   scheduleControlIdle();
 }
 
-function isDisplayRemoteKey(key: string): boolean {
-  return [
-    'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp',
-    'PageDown', 'MediaTrackNext', 'n', 'N',
-    'PageUp', 'MediaTrackPrevious', 'p', 'P',
-    '+', '=', 'Add', '-', '_', 'Subtract', '0',
-    'Enter', ' ', 'Spacebar', 'MediaPlayPause', 'MediaPlay', 'MediaPause',
-    'Escape', 'Backspace', 'BrowserBack', 'GoBack',
-  ].includes(key);
+/**
+ * Should this press wake the on-screen controls?
+ *
+ * Any key the remote handler acts on, except Back: Back's job is to *toggle* the controls,
+ * and it only claims the key while the bar is already up. If it woke the bar first, the
+ * same press would then find it visible and swallow itself, leaving a TV browser with no
+ * working way off the page.
+ */
+function isDisplayRemoteKey(event: KeyboardEvent): boolean {
+  const action = remoteAction(event);
+  return action !== null && action !== 'back';
 }
 
 function setControlsOpen(open: boolean, revealController = true): void {
@@ -1649,7 +1674,7 @@ function wirePublicControls(): void {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (isDisplayRemoteKey(e.key)) registerPublicControlActivity();
+    if (isDisplayRemoteKey(e)) registerPublicControlActivity();
     if (e.key === 'Escape' && publicControls && !publicControls.hidden) {
       setControlsOpen(false);
       controlsToggle?.focus({ preventScroll: true });
@@ -1662,28 +1687,47 @@ function wirePublicControls(): void {
   syncPublicControls();
 }
 
+/**
+ * Whether the bottom control bar is currently on screen.
+ *
+ * It auto-hides after CONTROL_HIDE_TIMEOUT_MS of no input, and Back only claims the key
+ * while it is up — otherwise Back has to stay the browser's, or the TV's own browser has no
+ * way out of the page.
+ */
+function bottomControllerVisible(): boolean {
+  return Boolean(bottomController) && !bottomController!.classList.contains('is-hidden');
+}
+
+/** A Cast receiver has nowhere to go Back to: the key would tear the whole app down. */
+function isCastReceiver(): boolean {
+  return Boolean(window.cast?.framework) || /\bCrKey\b/.test(navigator.userAgent);
+}
+
 function wireRemote(): void {
   window.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement | null;
     const inControls = Boolean(target?.closest('#public-settings')) || isPublicControlTarget(target);
+    const action = remoteAction(e);
+    noteRemoteKey(e);
+    if (!action) return;
 
     // --- Focus is on a control: arrows rove between controls, Back/Up leaves. ---
     if (inControls) {
-      switch (e.key) {
-        case 'ArrowRight': case 'ArrowDown':
+      switch (action) {
+        case 'right': case 'down':
           if (moveControlFocus(1)) e.preventDefault();
           registerPublicControlActivity();
           return;
-        case 'ArrowLeft':
+        case 'left':
           if (moveControlFocus(-1)) e.preventDefault();
           registerPublicControlActivity();
           return;
-        case 'ArrowUp':
+        case 'up':
           // At the top of the list, Up returns to the slideshow rather than trapping.
           if (!moveControlFocus(-1)) exitControlFocus();
           e.preventDefault();
           return;
-        case 'Escape': case 'Backspace': case 'BrowserBack': case 'GoBack':
+        case 'back':
           // Chromecast's Back would otherwise exit the whole app.
           exitControlFocus();
           if (publicControls && !publicControls.hidden) setControlsOpen(false);
@@ -1695,51 +1739,71 @@ function wireRemote(): void {
     }
 
     const zoomed = config.zoom > 1.01;
-    switch (e.key) {
-      case 'ArrowRight':
+    switch (action) {
+      case 'right':
         if (zoomed) setPan(config.panX + PAN_STEP, config.panY);
         else navigateContext(1);
         break;
-      case 'ArrowLeft':
+      case 'left':
         if (zoomed) setPan(config.panX - PAN_STEP, config.panY);
         else navigateContext(-1);
         break;
-      case 'ArrowDown':
-        // When zoomed, Down pans. Otherwise it enters the on-screen controls — the usual
-        // TV convention, and nothing is lost because Left/Right already do prev/next.
+      case 'down':
+        // When zoomed, Down pans. Otherwise it is the next item: during a video Left/Right
+        // scrub rather than navigate, so without this the D-pad cannot skip a clip at all.
+        // Back reaches the on-screen controls instead (see 'back' below).
         if (zoomed) setPan(config.panX, config.panY + PAN_STEP);
-        else { registerPublicControlActivity(); moveControlFocus(1); }
+        else goNext();
         break;
-      case 'ArrowUp':
+      case 'up':
         if (zoomed) setPan(config.panX, config.panY - PAN_STEP);
         else goPrevious();
         break;
-      case 'Backspace': case 'BrowserBack': case 'GoBack':
-        if (publicControls && !publicControls.hidden) {
-          setControlsOpen(false);
+      case 'back':
+        // Toggle the on-screen controls, but only while the bottom bar is up. A TV browser
+        // needs Back to keep working as Back, so when the bar has idled away this falls
+        // through untouched. A Cast receiver has no "back" to fall through to.
+        if (bottomControllerVisible() || isCastReceiver()) {
+          const open = Boolean(publicControls && !publicControls.hidden);
+          setControlsOpen(!open);
+          if (!open) moveControlFocus(1);
+          else exitControlFocus();
           registerPublicControlActivity();
           e.preventDefault();
         }
         return;
-      case 'PageDown': case 'MediaTrackNext': case 'n': case 'N':
+      case 'next':
         goNext();
         break;
-      case 'PageUp': case 'MediaTrackPrevious': case 'p': case 'P':
+      case 'previous':
         goPrevious();
         break;
-      case '+': case '=': case 'Add':
+      case 'seek-forward':
+        navigateContext(1);
+        break;
+      case 'seek-back':
+        navigateContext(-1);
+        break;
+      case 'zoom-in':
         setZoom(config.zoom + ZOOM_STEP);
         break;
-      case '-': case '_': case 'Subtract': {
+      case 'zoom-out':
         setZoom(config.zoom - ZOOM_STEP);
         break;
-      }
-      case '0':
+      case 'reset-view':
         resetZoomPan();
         break;
-      case 'Enter': case ' ': case 'Spacebar':
-      case 'MediaPlayPause': case 'MediaPlay': case 'MediaPause':
+      case 'select': case 'play-pause':
         togglePause();
+        break;
+      // Discrete transport keys say which state they want, unlike the toggle. Obeying them
+      // literally is what a TV expects: pressing ▶ on an already-playing frame does nothing
+      // rather than stopping it.
+      case 'play':
+        if (paused) sendControl({ type: 'resume' });
+        break;
+      case 'pause': case 'stop':
+        if (!paused) sendControl({ type: 'pause' });
         break;
       default:
         return;
@@ -1826,6 +1890,9 @@ renderPublicSettings();
 wirePublicControls();
 updateControlStates();
 wireRemote();
+// Samsung withholds the media keys from an app until it asks for them by name; elsewhere
+// this does nothing at all.
+tizenRegisteredKeys = registerTizenMediaKeys();
 wireMediaGestures();
 window.addEventListener('pointerdown', unlockTvAudioFromUserGesture, { capture: true, passive: true });
 window.addEventListener('touchstart', unlockTvAudioFromUserGesture, { capture: true, passive: true });

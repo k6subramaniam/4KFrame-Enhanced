@@ -1,0 +1,196 @@
+/**
+ * Resolve a key press from a TV remote into an action the display understands.
+ *
+ * TV browsers disagree about how a remote button identifies itself, and the disagreement is
+ * not cosmetic — a key the page doesn't recognise is a button that does nothing:
+ *
+ *   - Desktop/Chromecast Chromium sets `event.key` to the standard name ('MediaPlayPause').
+ *   - Chromium on Linux/Tizen often sets it to the X11 name instead ('XF86AudioPlay'), or
+ *     to 'Unidentified' when it has no name for the key at all.
+ *   - Samsung's Tizen platform identifies remote keys by **numeric code** — Play/Pause is
+ *     10252, Channel Up is 427, Return is 10009 — and those are the only reliable
+ *     discriminator on that hardware.
+ *
+ * So every lookup tries `key`, then `code`, then `keyCode`. Everything lives in one table
+ * because the display previously kept two hand-written key lists (the navigation switch and
+ * the "wake the on-screen controls" predicate) that had to be edited in step.
+ *
+ * Note what this cannot do: Samsung's own browser consumes some of these buttons before the
+ * page sees them, and only an installed Tizen app can claim them back (see
+ * `registerTizenMediaKeys`). Recognising a key is necessary, not sufficient.
+ */
+
+export type RemoteAction =
+  | 'up' | 'down' | 'left' | 'right'
+  | 'select'
+  | 'play-pause' | 'play' | 'pause' | 'stop'
+  | 'next' | 'previous'
+  | 'seek-forward' | 'seek-back'
+  | 'zoom-in' | 'zoom-out' | 'reset-view'
+  | 'back';
+
+/** `event.key` / `event.code` spellings, including the X11 names Chromium emits on Tizen. */
+const BY_NAME: Record<string, RemoteAction> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+
+  Enter: 'select',
+  ' ': 'select',
+  Spacebar: 'select',
+  Space: 'select',
+
+  MediaPlayPause: 'play-pause',
+  XF86AudioPlayPause: 'play-pause',
+  MediaPlay: 'play',
+  XF86AudioPlay: 'play',
+  MediaPause: 'pause',
+  XF86AudioPause: 'pause',
+  MediaStop: 'stop',
+  XF86AudioStop: 'stop',
+
+  MediaTrackNext: 'next',
+  XF86AudioNext: 'next',
+  PageDown: 'next',
+  ChannelDown: 'next',
+  n: 'next',
+  N: 'next',
+
+  MediaTrackPrevious: 'previous',
+  XF86AudioPrev: 'previous',
+  PageUp: 'previous',
+  ChannelUp: 'previous',
+  p: 'previous',
+  P: 'previous',
+
+  MediaFastForward: 'seek-forward',
+  XF86AudioForward: 'seek-forward',
+  MediaRewind: 'seek-back',
+  XF86AudioRewind: 'seek-back',
+
+  '+': 'zoom-in',
+  '=': 'zoom-in',
+  Add: 'zoom-in',
+  '-': 'zoom-out',
+  _: 'zoom-out',
+  Subtract: 'zoom-out',
+  '0': 'reset-view',
+
+  Escape: 'back',
+  Backspace: 'back',
+  BrowserBack: 'back',
+  GoBack: 'back',
+  Back: 'back',
+  XF86Back: 'back',
+};
+
+/**
+ * Samsung Tizen numeric key codes.
+ *
+ * Taken from Samsung's Smart TV "Remote Control" key table. The arrows, Enter and Return
+ * are delivered without registration; the media and channel keys are not (again, see
+ * `registerTizenMediaKeys`).
+ */
+export const TIZEN_KEY_CODES: Record<number, RemoteAction> = {
+  13: 'select',
+  32: 'select',
+  37: 'left',
+  38: 'up',
+  39: 'right',
+  40: 'down',
+
+  19: 'pause', // MediaPause
+  413: 'stop', // MediaStop
+  415: 'play', // MediaPlay
+  10252: 'play-pause', // MediaPlayPause — the ⏯ button on the Samsung One Remote
+
+  412: 'seek-back', // MediaRewind
+  417: 'seek-forward', // MediaFastForward
+
+  10232: 'previous', // MediaTrackPrevious
+  10233: 'next', // MediaTrackNext
+  427: 'previous', // ChannelUp
+  428: 'next', // ChannelDown
+
+  33: 'previous', // PageUp
+  34: 'next', // PageDown
+
+  10009: 'back', // Return
+  27: 'back', // Escape
+  8: 'back', // Backspace
+};
+
+/** The subset of `event`'s fields this needs, so tests can pass a plain object. */
+export interface RemoteKeyEvent {
+  key?: string;
+  code?: string;
+  keyCode?: number;
+}
+
+/**
+ * The action a remote key means, or null when the display has no use for it.
+ *
+ * `key` wins over `code` because a user typing 'n' on a keyboard means "next" while their
+ * physical KeyN is irrelevant; `keyCode` is consulted last, as the TV-only fallback.
+ */
+export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
+  const byKey = event.key ? BY_NAME[event.key] : undefined;
+  if (byKey) return byKey;
+  const byCode = event.code ? BY_NAME[event.code] : undefined;
+  if (byCode) return byCode;
+  const byNumber = typeof event.keyCode === 'number' ? TIZEN_KEY_CODES[event.keyCode] : undefined;
+  return byNumber ?? null;
+}
+
+/** One-line description of a press for the `?debug=1` panel on a TV with no devtools. */
+export function describeRemoteKey(event: RemoteKeyEvent): string {
+  const key = event.key && event.key !== 'Unidentified' ? event.key : '-';
+  const code = event.code || '-';
+  const num = typeof event.keyCode === 'number' && event.keyCode ? event.keyCode : '-';
+  return `${key} / ${code} / ${num} -> ${remoteAction(event) ?? 'ignored'}`;
+}
+
+/**
+ * Media and channel keys Samsung's platform withholds from an app until it asks for them.
+ *
+ * Arrows, Enter and Return arrive without this. Everything here does not: on a packaged
+ * Tizen app the keydown simply never fires unless the key is registered, which is why the
+ * ⏯ button appears dead even though the handler for it exists.
+ */
+export const TIZEN_REGISTERED_KEYS = [
+  'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop',
+  'MediaRewind', 'MediaFastForward',
+  'MediaTrackPrevious', 'MediaTrackNext',
+  'ChannelUp', 'ChannelDown',
+] as const;
+
+interface TizenInputDevice {
+  registerKey(name: string): void;
+}
+
+/**
+ * Claim the media keys on Samsung hardware. Returns the names that registered.
+ *
+ * A no-op anywhere else, including in the TV's own web browser: `tizen.tvinputdevice` is
+ * exposed to installed applications, not to pages. Each key is registered separately so one
+ * unsupported name on an older TV doesn't cost us the rest, and the whole thing is wrapped
+ * because a missing `tv.inputdevice` privilege throws rather than returning an error.
+ */
+export function registerTizenMediaKeys(
+  scope: { tizen?: { tvinputdevice?: TizenInputDevice } } = globalThis as never,
+): string[] {
+  const device = scope.tizen?.tvinputdevice;
+  if (!device || typeof device.registerKey !== 'function') return [];
+  const registered: string[] = [];
+  for (const name of TIZEN_REGISTERED_KEYS) {
+    try {
+      device.registerKey(name);
+      registered.push(name);
+    } catch {
+      // Older TVs don't know every name, and an app without the tv.inputdevice privilege
+      // throws on all of them. Neither is worth failing startup over.
+    }
+  }
+  return registered;
+}
