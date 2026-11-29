@@ -63,6 +63,17 @@ test('public quick actions apply exactly one step and reject unknown actions', {
     ]);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /<title>PASS<\/title>/, result.stdout);
+
+    const samsungResult = await run(browser, [
+      '--headless',
+      '--disable-gpu-sandbox',
+      '--no-sandbox',
+      '--virtual-time-budget=3000',
+      '--dump-dom',
+      `${origin}/tests/quick-actions.browser.html?samsungRemoteTest=1`,
+    ]);
+    assert.equal(samsungResult.code, 0, samsungResult.stderr);
+    assert.match(samsungResult.stdout, /<title>PASS<\/title>/, samsungResult.stdout);
   } finally {
     server.kill('SIGTERM');
   }

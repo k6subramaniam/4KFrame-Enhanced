@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/controlIdle.ts', import.meta.url),
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { controlIdleTimeouts } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 const standard = { dimMs: 1800, hideMs: 3800 };
 const doubled = { dimMs: 3600, hideMs: 7600 };
@@ -33,4 +33,19 @@ test('desktop, Samsung phones, Chromecast and other identified TV platforms reta
     'Mozilla/5.0 (SMART-TV; Android 12) Chrome/131.0.0.0',
     '',
   ]) assert.deepEqual(controlIdleTimeouts(ua, {}), standard, ua);
+});
+
+test('Samsung physical remote, focus and mouse emulation never reveal hidden controls', () => {
+  const samsung = isSamsungTv('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)', {});
+  for (const input of ['remote', 'focus', 'pointer']) {
+    assert.equal(shouldRevealPlayerControls(samsung, false, input), false, input);
+    assert.equal(shouldRevealPlayerControls(samsung, true, input), true, input);
+  }
+  assert.equal(shouldRevealPlayerControls(samsung, false, 'touch'), true);
+});
+
+test('other devices preserve the existing auto-reveal behavior', () => {
+  for (const input of ['remote', 'focus', 'pointer', 'touch']) {
+    assert.equal(shouldRevealPlayerControls(false, false, input), true, input);
+  }
 });
