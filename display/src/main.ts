@@ -30,7 +30,7 @@ import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
 import { describeRemoteKey, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
-import { controlIdleTimeouts } from './controlIdle.js';
+import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, type ControlInput } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const video = document.getElementById('video') as HTMLVideoElement;
@@ -1152,6 +1152,7 @@ const publicVideoDuration = document.getElementById('public-video-duration') as 
 const zoomPanSection = document.getElementById('public-zoom-pan-section') as HTMLElement | null;
 const zoomPanToggle = document.getElementById('public-zoom-pan-toggle') as HTMLButtonElement | null;
 const ZOOM_PAN_COLLAPSE_STORAGE_KEY = '4kframe.publicControls.zoomPanOpen';
+const samsungTv = isSamsungTv(navigator.userAgent);
 const { dimMs: CONTROL_DIM_TIMEOUT_MS, hideMs: CONTROL_HIDE_TIMEOUT_MS } = controlIdleTimeouts(navigator.userAgent);
 let controlDimTimer: ReturnType<typeof window.setTimeout> | undefined;
 let controlHideTimer: ReturnType<typeof window.setTimeout> | undefined;
@@ -1221,6 +1222,13 @@ function registerPublicControlActivity(): void {
   scheduleControlIdle();
 }
 
+/** Do not let physical remote commands (including pointer emulation) wake Samsung's overlay. */
+function registerAmbientControlActivity(input: ControlInput): void {
+  if (shouldRevealPlayerControls(samsungTv, bottomControllerVisible(), input)) {
+    registerPublicControlActivity();
+  }
+}
+
 /**
  * Ordered list of on-screen controls a TV remote can land on.
  *
@@ -1273,7 +1281,7 @@ function exitControlFocus(): void {
 }
 
 /**
- * Should this press wake the on-screen controls?
+ * Is this press eligible to refresh the on-screen controls? The device policy separately decides whether to reveal them.
  *
  * Any key the remote handler acts on, except Back: Back's job is to *toggle* the controls,
  * and it only claims the key while the bar is already up. If it woke the bar first, the
@@ -1663,18 +1671,20 @@ function wirePublicControls(): void {
   // Selects/ranges/groups inside the shared settings panel are wired by
   // wireSharedSettings() (called from renderSharedSettings), so they need no wiring here.
 
-  window.addEventListener('pointermove', registerPublicControlActivity, { passive: true });
-  window.addEventListener('pointerdown', registerPublicControlActivity, { passive: true });
-  window.addEventListener('touchstart', registerPublicControlActivity, { passive: true });
+  window.addEventListener('pointermove', () => registerAmbientControlActivity('pointer'), { passive: true });
+  window.addEventListener('pointerdown', (e) => {
+    registerAmbientControlActivity(e.pointerType === 'touch' || e.pointerType === 'pen' ? 'touch' : 'pointer');
+  }, { passive: true });
+  window.addEventListener('touchstart', () => registerAmbientControlActivity('touch'), { passive: true });
   window.addEventListener('focusin', (e) => {
-    if (isPublicControlTarget(e.target)) registerPublicControlActivity();
+    if (isPublicControlTarget(e.target)) registerAmbientControlActivity('focus');
   });
   window.addEventListener('focusout', (e) => {
-    if (isPublicControlTarget(e.target)) scheduleControlIdle();
+    if (isPublicControlTarget(e.target) && (!samsungTv || bottomControllerVisible())) scheduleControlIdle();
   });
 
   window.addEventListener('keydown', (e) => {
-    if (isDisplayRemoteKey(e)) registerPublicControlActivity();
+    if (isDisplayRemoteKey(e)) registerAmbientControlActivity('remote');
     if (e.key === 'Escape' && publicControls && !publicControls.hidden) {
       setControlsOpen(false);
       controlsToggle?.focus({ preventScroll: true });
@@ -1684,6 +1694,8 @@ function wirePublicControls(): void {
   }, { capture: true });
 
   setControlsOpen(false, false);
+  // Deliberate escape hatch for a TV with no touchscreen: open the player URL with ?controls=1.
+  if (new URLSearchParams(window.location.search).get('controls') === '1') registerPublicControlActivity();
   syncPublicControls();
 }
 
@@ -1705,8 +1717,9 @@ function isCastReceiver(): boolean {
 
 function wireRemote(): void {
   window.addEventListener('keydown', (e) => {
-    const target = e.target as HTMLElement | null;
-    const inControls = Boolean(target?.closest('#public-settings')) || isPublicControlTarget(target);
+    const target = e.target instanceof Element ? e.target : null;
+    const inControls = (!samsungTv || bottomControllerVisible())
+      && (Boolean(target?.closest('#public-settings')) || isPublicControlTarget(target));
     const action = remoteAction(e);
     noteRemoteKey(e);
     if (!action) return;
@@ -1716,11 +1729,11 @@ function wireRemote(): void {
       switch (action) {
         case 'right': case 'down':
           if (moveControlFocus(1)) e.preventDefault();
-          registerPublicControlActivity();
+          registerAmbientControlActivity('remote');
           return;
         case 'left':
           if (moveControlFocus(-1)) e.preventDefault();
-          registerPublicControlActivity();
+          registerAmbientControlActivity('remote');
           return;
         case 'up':
           // At the top of the list, Up returns to the slideshow rather than trapping.
@@ -1763,12 +1776,12 @@ function wireRemote(): void {
         // Toggle the on-screen controls, but only while the bottom bar is up. A TV browser
         // needs Back to keep working as Back, so when the bar has idled away this falls
         // through untouched. A Cast receiver has no "back" to fall through to.
-        if (bottomControllerVisible() || isCastReceiver()) {
+        if (bottomControllerVisible() || (!samsungTv && isCastReceiver())) {
           const open = Boolean(publicControls && !publicControls.hidden);
           setControlsOpen(!open);
           if (!open) moveControlFocus(1);
           else exitControlFocus();
-          registerPublicControlActivity();
+          registerAmbientControlActivity('remote');
           e.preventDefault();
         }
         return;
@@ -1808,7 +1821,7 @@ function wireRemote(): void {
       default:
         return;
     }
-    registerPublicControlActivity();
+    registerAmbientControlActivity('remote');
     e.preventDefault();
   });
 }

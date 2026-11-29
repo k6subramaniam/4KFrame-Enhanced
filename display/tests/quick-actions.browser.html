@@ -34,6 +34,11 @@
     <script type="module">
       import { defaultConfig } from '@4kframe/shared';
 
+      const samsungRemoteTest = new URLSearchParams(location.search).has('samsungRemoteTest');
+      if (samsungRemoteTest) {
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)' });
+        document.getElementById('public-bottom-controller').classList.add('is-hidden');
+      }
       const sent = [];
       const initialConfig = { ...defaultConfig(), zoom: 1.4, panX: 0.2, panY: -0.3 };
 
@@ -68,6 +73,40 @@
         await import('/src/main.ts');
         await new Promise((resolve) => setTimeout(resolve, 50));
 
+        if (samsungRemoteTest) {
+          const controller = document.getElementById('public-bottom-controller');
+          const hidden = () => controller.classList.contains('is-hidden');
+          const assert = (value, message) => { if (!value) throw new Error(message); };
+          assert(hidden(), 'Samsung overlay must start hidden');
+          const press = (key, keyCode) => {
+            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+            if (keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: keyCode });
+            window.dispatchEvent(event);
+            assert(hidden(), 'Remote key revealed overlay: ' + key);
+          };
+          press('Unidentified', 10252);
+          press('MediaTrackNext');
+          press('MediaTrackPrevious');
+          press('ArrowRight');
+          press('ArrowDown');
+          press('MediaFastForward');
+          press('Enter');
+          press('Unidentified', 10009);
+          window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }));
+          window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' }));
+          document.getElementById('public-controls-toggle').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+          assert(hidden(), 'Remote pointer/focus emulation revealed overlay');
+          assert(sent.some((message) => message.type === 'pause'), 'Play/pause command was lost');
+          assert(sent.some((message) => message.type === 'next'), 'Next command was lost');
+          assert(sent.some((message) => message.type === 'previous'), 'Previous command was lost');
+          assert(sent.some((message) => message.type === 'publicConfig' && 'panX' in message.patch), 'Pan command was lost');
+          window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+          assert(!hidden(), 'Explicit touch should reveal the overlay');
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaPlayPause' }));
+          assert(!hidden(), 'Already-visible overlay should stay available');
+          document.getElementById('result').textContent = JSON.stringify({ passed: true, sent });
+          document.title = 'PASS';
+        } else {
         const actionIds = [
           'public-zoom-in',
           'public-zoom-out',
@@ -113,6 +152,7 @@
           && sent.length === countBeforeUnknown;
         document.getElementById('result').textContent = JSON.stringify({ passed, sent, countBeforeUnknown, collapsed, expanded });
         document.title = passed ? 'PASS' : 'FAIL';
+        }
       } catch (error) {
         document.getElementById('result').textContent = String(error?.stack ?? error);
         document.title = 'FAIL';
