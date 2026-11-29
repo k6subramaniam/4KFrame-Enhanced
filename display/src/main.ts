@@ -1717,7 +1717,7 @@ function isCastReceiver(): boolean {
 
 function wireRemote(): void {
   window.addEventListener('keydown', (e) => {
-    const target = e.target as HTMLElement | null;
+    const target = e.target instanceof Element ? e.target : null;
     const inControls = (!samsungTv || bottomControllerVisible())
       && (Boolean(target?.closest('#public-settings')) || isPublicControlTarget(target));
     const action = remoteAction(e);
