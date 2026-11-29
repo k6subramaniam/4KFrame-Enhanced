@@ -30,6 +30,7 @@ import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
 import { describeRemoteKey, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
+import { controlIdleTimeouts } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const video = document.getElementById('video') as HTMLVideoElement;
@@ -1151,8 +1152,7 @@ const publicVideoDuration = document.getElementById('public-video-duration') as 
 const zoomPanSection = document.getElementById('public-zoom-pan-section') as HTMLElement | null;
 const zoomPanToggle = document.getElementById('public-zoom-pan-toggle') as HTMLButtonElement | null;
 const ZOOM_PAN_COLLAPSE_STORAGE_KEY = '4kframe.publicControls.zoomPanOpen';
-const CONTROL_DIM_TIMEOUT_MS = 1800;
-const CONTROL_HIDE_TIMEOUT_MS = 3800;
+const { dimMs: CONTROL_DIM_TIMEOUT_MS, hideMs: CONTROL_HIDE_TIMEOUT_MS } = controlIdleTimeouts(navigator.userAgent);
 let controlDimTimer: ReturnType<typeof window.setTimeout> | undefined;
 let controlHideTimer: ReturnType<typeof window.setTimeout> | undefined;
 let publicTimelineScrubbing = false;
