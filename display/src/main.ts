@@ -671,7 +671,7 @@ function initVideoDiagnostics(): void {
         + ` pump=${videoFramePumpHandle ? 'on' : 'off'}`
         + ` tick=${paintTickTimer === undefined ? 'off' : 'on'}`,
       `tizen     registered=${tizenRegisteredKeys.length ? tizenRegisteredKeys.join(',') : '(none — not a Tizen app)'}`,
-      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} samsungZoom=${samsungRemoteDetected} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
+      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} samsungZoom=${samsungRemoteDetected} forced=${forceSamsungRemote} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
       'keys      key / code / keyCode -> action',
       ...(recentRemoteKeys.length ? recentRemoteKeys.map((line) => `          ${line}`) : ['          (press a remote button)']),
     ].join('\n');
@@ -1153,10 +1153,13 @@ const publicVideoDuration = document.getElementById('public-video-duration') as 
 const zoomPanSection = document.getElementById('public-zoom-pan-section') as HTMLElement | null;
 const zoomPanToggle = document.getElementById('public-zoom-pan-toggle') as HTMLButtonElement | null;
 const ZOOM_PAN_COLLAPSE_STORAGE_KEY = '4kframe.publicControls.zoomPanOpen';
-// Keep platform-specific mapping separate from generic keyboard/remote input.
-let samsungRemoteDetected = isSamsungTv(navigator.userAgent);
+// Vertical arrows work on every player. Only media-skip aliases need the
+// Samsung profile. A direct player URL also provides a deterministic fallback
+// if a TV browser masks its identity and sends ordinary desktop media keys.
+const forceSamsungRemote = new URLSearchParams(window.location.search).get('remote') === 'samsung';
+let samsungRemoteDetected = forceSamsungRemote || isSamsungTv(navigator.userAgent);
 let tvRemoteDetected = samsungRemoteDetected;
-let controlTimeouts = controlIdleTimeouts(navigator.userAgent);
+let controlTimeouts = controlIdleTimeouts(samsungRemoteDetected ? 'Tizen' : navigator.userAgent);
 const remotePointerGuard = new RemotePointerGuard();
 let pendingPointerReveal: ReturnType<typeof window.setTimeout> | undefined;
 // Focus alone is not proof the user wants the remote menu: Samsung can
@@ -1859,14 +1862,11 @@ function wireRemote(): void {
         else navigateContext(-1);
         break;
       case 'down':
-        // Non-TV keyboard fallback: Down pans or advances. On the TV playback
-        // remote, Up/Down are resolved to zoom before reaching this switch.
-        if (zoomed) setPan(config.panX, config.panY + PAN_STEP);
-        else goNext();
+        // Defensive fallback: a vertical player input must never switch media.
+        setZoom(config.zoom - ZOOM_STEP);
         break;
       case 'up':
-        if (zoomed) setPan(config.panX, config.panY - PAN_STEP);
-        else goPrevious();
+        setZoom(config.zoom + ZOOM_STEP);
         break;
       case 'back':
         return; // Unclaimed desktop Backspace retains its browser behavior.

@@ -37,7 +37,7 @@
       const remoteTestMode = new URLSearchParams(location.search).get('samsungRemoteTest');
       const samsungRemoteTest = remoteTestMode !== null;
       if (samsungRemoteTest) {
-        const userAgent = remoteTestMode === 'desktop'
+        const userAgent = ['desktop', 'forced'].includes(remoteTestMode)
           ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0'
           : 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)';
         Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
@@ -98,8 +98,20 @@
             const init = { bubbles: true, clientX: ++pointerX, clientY: 50 };
             window.dispatchEvent(name === 'mousemove' ? new MouseEvent(name, init) : new PointerEvent(name, { ...init, pointerType: 'mouse' }));
           };
-          // A generic-UA TV must not enter Samsung zoom mode until a distinctive
-          // Tizen code arrives, even if it has already sent standard media keys.
+          // No special TV evidence has arrived yet: test the first two real
+          // key presses at a generic desktop UA and verify no navigation.
+          const freshZoomStart = sent.length;
+          press('ArrowUp', 38);
+          press('ArrowDown', 40);
+          const firstZoomCommands = sent.slice(freshZoomStart).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+          assert(firstZoomCommands.length === 2
+            && firstZoomCommands.every((message) => message.type === 'publicConfig')
+            && Math.abs(firstZoomCommands[0].patch.zoom - 1.6) < 0.0001
+            && Math.abs(firstZoomCommands[1].patch.zoom - 1.2) < 0.0001
+            && hidden(), 'First Up/Down must zoom without device detection: ' + JSON.stringify(firstZoomCommands));
+
+          // A generic-UA TV must not remap dedicated desktop skip keys until a
+          // distinctive Tizen code arrives or the player URL selects the profile.
           if (remoteTestMode === 'desktop') {
             const before = sent.length;
             press('MediaPlayPause', 179);
@@ -108,6 +120,17 @@
             const commands = sent.slice(before).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
             assert(JSON.stringify(commands.map((message) => message.type)) === JSON.stringify(['pause', 'next', 'previous']),
               'Standard media keys must not activate Samsung mapping before Tizen evidence');
+          }
+          if (remoteTestMode === 'forced') {
+            const start = sent.length;
+            press('MediaTrackNext', 176);
+            press('MediaTrackPrevious', 177);
+            const skipCommands = sent.slice(start).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+            assert(skipCommands.length === 2
+              && skipCommands.every((message) => message.type === 'publicConfig')
+              && Math.abs(skipCommands[0].patch.zoom - 1.6) < 0.0001
+              && Math.abs(skipCommands[1].patch.zoom - 1.2) < 0.0001
+              && hidden(), 'Explicit Samsung URL must map standard skip events before any Tizen evidence');
           }
           // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
           for (const [key, code] of [
@@ -179,6 +202,8 @@
             ['MediaTrackPrevious', undefined, 1.4, 1.2],
             ['ArrowUp', 38, 1.6, 1.8],
             ['ArrowDown', 40, 1.8, 1.6],
+            ['PageUp', 33, 1.4, 1.6],
+            ['PageDown', 34, 1.4, 1.2],
             ['ArrowUp', 38, 2.9, 3],
             ['ArrowDown', 40, 1, 1],
           ]) assertZoomPress(key, code, initial, expected);
@@ -269,6 +294,7 @@
         // Exercise the actual window handler (not merely its pure key resolver).
         // Ordinary media keys must remain transport actions, including after
         // Play/Pause and repeated media input have set the generic remote flag.
+        // Up/Down are intentionally the player-wide zoom shortcut.
         fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
         const desktopStart = sent.length;
         for (const [key, keyCode] of [
@@ -283,7 +309,9 @@
         }
         const desktopCommands = sent.slice(desktopStart).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
         const desktopPassed = JSON.stringify(desktopCommands.map((message) => message.type))
-          === JSON.stringify(['next', 'previous', 'pause', 'next', 'previous', 'previous', 'next']);
+          === JSON.stringify(['next', 'previous', 'pause', 'next', 'previous', 'publicConfig', 'publicConfig'])
+          && Math.abs(desktopCommands[5]?.patch?.zoom - 1.2) < 0.0001
+          && desktopCommands[6]?.patch?.zoom === 1;
         const passed = quickActionsPassed && desktopPassed;
         document.getElementById('result').textContent = JSON.stringify({ passed, quickActionsPassed, desktopPassed, desktopCommands, sent, countBeforeUnknown, collapsed, expanded });
         document.title = passed ? 'PASS' : 'FAIL';

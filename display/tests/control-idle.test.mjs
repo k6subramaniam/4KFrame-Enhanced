@@ -17,6 +17,8 @@ test('Samsung TV browser gets twice the normal idle intervals', () => {
     'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 SamsungBrowser/3.0',
     'Mozilla/5.0 (SMART-TV; Linux; WebKit/537.42) SmartTV Safari/537.42',
     'Mozilla/5.0 (Linux; Tizen 8.0)',
+    'Mozilla/5.0 (SmartTV; Linux) AppleWebKit/537.42',
+    'Mozilla/5.0 (Linux) SamsungBrowser/4.0',
   ]) assert.deepEqual(controlIdleTimeouts(ua, {}), doubled, ua);
 });
 
@@ -28,6 +30,8 @@ test('desktop, Samsung phones, Chromecast and other identified TV platforms reta
   for (const ua of [
     'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0',
     'Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S928B) SamsungBrowser/27.0',
+    'Mozilla/5.0 (Windows NT 10.0) SamsungBrowser/29.0',
+    'Mozilla/5.0 (X11; Linux x86_64) SamsungBrowser/29.0',
     'Mozilla/5.0 (Linux) CrKey/1.56',
     'Mozilla/5.0 (SMART-TV; Linux; webOS) AppleWebKit/537.36',
     'Mozilla/5.0 (SMART-TV; Android 12) Chrome/131.0.0.0',
