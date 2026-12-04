@@ -29,7 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
+import { describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -626,9 +626,9 @@ const REMOTE_KEY_LOG_SIZE = 6;
 const recentRemoteKeys: string[] = [];
 let tizenRegisteredKeys: string[] = [];
 
-function noteRemoteKey(event: KeyboardEvent): void {
+function noteRemoteKey(event: KeyboardEvent, action: RemoteAction | null = remoteAction(event)): void {
   if (!debugEnabled) return; // the log is only ever read by the debug panel
-  recentRemoteKeys.unshift(describeRemoteKey(event));
+  recentRemoteKeys.unshift(describeRemoteKey(event, action));
   recentRemoteKeys.length = Math.min(recentRemoteKeys.length, REMOTE_KEY_LOG_SIZE);
 }
 
@@ -1771,18 +1771,18 @@ function isCastReceiver(): boolean {
 
 function wireRemote(): void {
   window.addEventListener('keyup', (e) => {
-    if (remoteAction(e)) noteRemoteInput(e);
+    if (remoteAction(e) || isTvRemoteSignal(e)) noteRemoteInput(e);
   }, { capture: true });
   window.addEventListener('keydown', (e) => {
-    const action = remoteAction(e);
-    noteRemoteKey(e);
-    if (!action) return;
     // Capture before the browser's spatial navigation/default button activation.
     // This must work even if a Samsung browser reports a generic desktop UA.
-    noteRemoteInput(e);
+    if (remoteAction(e) || isTvRemoteSignal(e)) noteRemoteInput(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
       && isPublicControlTarget(target);
+    const action = playerRemoteAction(e, tvRemoteDetected, inControls);
+    noteRemoteKey(e, action);
+    if (!action) return;
 
     // Return deliberately enters the remote menu, even if the pointer happened
     // to reveal it already. Escape is the equivalent keyboard shortcut. Do not
@@ -1806,10 +1806,11 @@ function wireRemote(): void {
       return;
     }
 
-    // Dedicated transport buttons always operate playback, regardless of focus.
-    // D-pad and Enter operate the menu only after explicit keyboard entry.
+    // Dedicated transport and zoom buttons always operate the displayed media,
+    // regardless of focus. D-pad and Enter operate the menu only after explicit entry.
     const transport = [
       'next', 'previous', 'seek-forward', 'seek-back', 'play-pause', 'play', 'pause', 'stop',
+      'zoom-in', 'zoom-out', 'reset-view',
     ].includes(action);
 
     if (inControls && !transport) {
@@ -1853,9 +1854,8 @@ function wireRemote(): void {
         else navigateContext(-1);
         break;
       case 'down':
-        // When zoomed, Down pans. Otherwise it is the next item: during a video Left/Right
-        // scrub rather than navigate, so without this the D-pad cannot skip a clip at all.
-        // Back reaches the on-screen controls instead (see 'back' below).
+        // Non-TV keyboard fallback: Down pans or advances. On the TV playback
+        // remote, Up/Down are resolved to zoom before reaching this switch.
         if (zoomed) setPan(config.panX, config.panY + PAN_STEP);
         else goNext();
         break;

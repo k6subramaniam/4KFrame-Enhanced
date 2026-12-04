@@ -101,7 +101,8 @@
           // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
           for (const [key, code] of [
             ['ArrowRight'], ['ArrowDown'], ['Unidentified', 10252],
-            ['MediaTrackNext'], ['MediaTrackPrevious'], ['MediaFastForward'], ['Enter'],
+            ['MediaTrackNext'], ['MediaTrackPrevious'], ['ChannelDown'], ['ChannelUp'],
+            ['MediaFastForward'], ['Enter'],
           ]) {
             press(key, code);
             assert(hidden(), 'Remote key revealed overlay: ' + key);
@@ -127,7 +128,7 @@
           movePointer();
           await wait(150);
           assert(hidden(), 'Remote key release must also suppress pointer emulation');
-          for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ArrowDown', 'next'], ['ArrowUp', 'previous']]) {
+          for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ChannelDown', 'next'], ['ChannelUp', 'previous']]) {
             await wait(500);
             movePointer('mousemove');
             await wait(150);
@@ -144,6 +145,36 @@
             assert(controller.hasAttribute('inert'), 'Hidden controls must not accept focus or clicks');
           }
 
+          // Match the pictured TV remote: top skip/Up zooms in, bottom
+          // skip/Down zooms out, and neither switches media or opens the overlay.
+          const syncZoom = (zoom, panX = 0, panY = 0) =>
+            fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom, panX, panY } }) });
+          const assertZoomPress = (key, code, initial, expected, target = window) => {
+            syncZoom(initial, 0.2, -0.3);
+            const before = sent.length;
+            const event = press(key, code, target);
+            const commands = sent.slice(before).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+            assert(commands.length === 1 && commands[0].type === 'publicConfig'
+              && Math.abs(commands[0].patch.zoom - expected) < 0.0001, key + ' must emit exactly one correct zoom command: ' + JSON.stringify(commands));
+            assert(event.defaultPrevented && hidden(), key + ' must keep playback unobstructed');
+            if (expected === 1) {
+              assert(commands[0].patch.panX === 0 && commands[0].patch.panY === 0, 'Zooming out to 1x must reset pan');
+            }
+          };
+          for (const [key, code, initial, expected] of [
+            ['Unidentified', 10233, 1, 1.2],
+            ['Unidentified', 10232, 1.2, 1],
+            ['MediaTrackNext', undefined, 1.4, 1.6],
+            ['MediaTrackPrevious', undefined, 1.4, 1.2],
+            ['ArrowUp', 38, 1.6, 1.8],
+            ['ArrowDown', 40, 1.8, 1.6],
+            ['ArrowUp', 38, 2.9, 3],
+            ['ArrowDown', 40, 1, 1],
+          ]) assertZoomPress(key, code, initial, expected);
+          movePointer();
+          await wait(150);
+          assert(hidden(), 'Zoom key must also suppress synthetic pointer movement');
+          syncZoom(1.4);
           await wait(500);
           movePointer();
           await wait(150);
@@ -154,7 +185,9 @@
           press('Unidentified', 10009, toggle, true);
           assert(!hidden(), 'Held Return must not immediately close the remote');
           press('ArrowRight', undefined, toggle);
-          assert(!hidden(), 'Arrows on focused controls must keep the remote available');
+          const menuZoomCount = countType('publicConfig');
+          press('ArrowDown', 40, toggle);
+          assert(!hidden() && countType('publicConfig') === menuZoomCount, 'Menu Down must navigate controls, not zoom');
           toggle.click();
           assert(!panel.hidden, 'Expanded settings remain accessible');
           press('Escape', undefined, toggle);
@@ -164,9 +197,12 @@
 
           press('BrowserBack');
           assert(!hidden(), 'Named Back key must also reopen controls');
+          assertZoomPress('Unidentified', 10233, 1.4, 1.6, toggle);
+          press('BrowserBack');
+          assert(!hidden(), 'Return must reopen the menu after zoom');
           const nextCount = countType('next');
-          press('Unidentified', 10233, toggle);
-          assert(hidden() && countType('next') === nextCount + 1, 'Dedicated Samsung Next must navigate and hide even with control focus');
+          press('ChannelDown', 428, toggle);
+          assert(hidden() && countType('next') === nextCount + 1, 'ChannelDown must still advance media even with control focus');
           await wait(500);
           window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
           assert(!hidden(), 'Explicit touch should reveal the overlay');

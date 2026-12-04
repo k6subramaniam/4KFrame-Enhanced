@@ -8,7 +8,7 @@ const source = await readFile(sourceUrl, 'utf8');
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { remoteAction, describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
+const { remoteAction, playerRemoteAction, describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
   await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('Samsung Tizen numeric key codes resolve, which is the whole point of the module', () => {
@@ -139,4 +139,43 @@ test('Return is recognized even when a desktop-looking TV reports an inconsisten
   assert.equal(isTvRemoteSignal({ key: 'Enter', keyCode: 10009 }), true);
   assert.equal(isTvRemoteSignal({ key: 'MediaTrackNext' }), true);
   assert.equal(isTvRemoteSignal({ key: 'ArrowRight', keyCode: 39 }), false);
+});
+
+test('Samsung playback remote top/bottom zoom in/out for numeric and named skip keys', () => {
+  for (const [event, expected] of [
+    [{ keyCode: 10233 }, 'zoom-in'],
+    [{ keyCode: 10232 }, 'zoom-out'],
+    [{ key: 'ArrowDown', keyCode: 10233 }, 'zoom-in'],
+    [{ key: 'ArrowUp', keyCode: 10232 }, 'zoom-out'],
+    [{ key: 'MediaTrackNext' }, 'zoom-in'],
+    [{ code: 'MediaTrackPrevious' }, 'zoom-out'],
+    [{ key: 'XF86AudioNext' }, 'zoom-in'],
+    [{ key: 'XF86AudioPrev' }, 'zoom-out'],
+    [{ key: 'ArrowUp' }, 'zoom-in'],
+    [{ key: 'ArrowDown' }, 'zoom-out'],
+    [{ keyCode: 38 }, 'zoom-in'],
+    [{ keyCode: 40 }, 'zoom-out'],
+  ]) assert.equal(playerRemoteAction(event, true), expected, JSON.stringify(event));
+});
+
+test('remote menu navigation, channel keys and desktop mappings remain available', () => {
+  assert.equal(playerRemoteAction({ key: 'ArrowUp' }, true, true), 'up');
+  assert.equal(playerRemoteAction({ key: 'ArrowDown' }, true, true), 'down');
+  assert.equal(playerRemoteAction({ key: 'MediaTrackNext' }, true, true), 'zoom-in');
+  assert.equal(playerRemoteAction({ keyCode: 10232 }, true, true), 'zoom-out');
+  for (const [event, expected] of [
+    [{ key: 'ChannelDown' }, 'next'],
+    [{ keyCode: 427 }, 'previous'],
+    [{ key: 'MediaFastForward' }, 'seek-forward'],
+    [{ key: 'MediaRewind' }, 'seek-back'],
+    [{ key: 'MediaPlayPause' }, 'play-pause'],
+    [{ key: 'ArrowLeft' }, 'left'],
+    [{ key: 'ArrowRight' }, 'right'],
+    [{ keyCode: 10009 }, 'back'],
+    [{ key: 'n' }, 'next'],
+  ]) assert.equal(playerRemoteAction(event, true), expected, JSON.stringify(event));
+  assert.equal(playerRemoteAction({ key: 'ArrowUp' }, false), 'up');
+  assert.equal(playerRemoteAction({ key: 'ArrowDown' }, false), 'down');
+  assert.equal(playerRemoteAction({ key: 'MediaTrackNext' }, false), 'next');
+  assert.equal(describeRemoteKey({ keyCode: 10233 }, 'zoom-in'), '- / - / 10233 -> zoom-in');
 });
