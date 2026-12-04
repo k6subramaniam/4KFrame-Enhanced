@@ -98,6 +98,17 @@
             const init = { bubbles: true, clientX: ++pointerX, clientY: 50 };
             window.dispatchEvent(name === 'mousemove' ? new MouseEvent(name, init) : new PointerEvent(name, { ...init, pointerType: 'mouse' }));
           };
+          // A generic-UA TV must not enter Samsung zoom mode until a distinctive
+          // Tizen code arrives, even if it has already sent standard media keys.
+          if (remoteTestMode === 'desktop') {
+            const before = sent.length;
+            press('MediaPlayPause', 179);
+            press('MediaTrackNext', 176);
+            press('MediaTrackPrevious', 177);
+            const commands = sent.slice(before).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
+            assert(JSON.stringify(commands.map((message) => message.type)) === JSON.stringify(['pause', 'next', 'previous']),
+              'Standard media keys must not activate Samsung mapping before Tizen evidence');
+          }
           // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
           for (const [key, code] of [
             ['ArrowRight'], ['ArrowDown'], ['Unidentified', 10252],
@@ -252,9 +263,29 @@
         ];
         // This test covers command emission. Zoom/pan panel disclosure state is a
         // separate UI concern and must not make command-protocol coverage flaky.
-        const passed = JSON.stringify(normalize(sent.filter((message) => message.type === 'publicConfig'))) === JSON.stringify(expected)
+        const quickActionsPassed = JSON.stringify(normalize(sent.filter((message) => message.type === 'publicConfig'))) === JSON.stringify(expected)
           && sent.length === countBeforeUnknown;
-        document.getElementById('result').textContent = JSON.stringify({ passed, sent, countBeforeUnknown, collapsed, expanded });
+
+        // Exercise the actual window handler (not merely its pure key resolver).
+        // Ordinary media keys must remain transport actions, including after
+        // Play/Pause and repeated media input have set the generic remote flag.
+        fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
+        const desktopStart = sent.length;
+        for (const [key, keyCode] of [
+          ['MediaTrackNext', 176], ['MediaTrackPrevious', 177],
+          ['MediaPlayPause', 179], ['MediaTrackNext', 176], ['MediaTrackPrevious', 177],
+          ['ArrowUp', 38], ['ArrowDown', 40],
+        ]) {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+          Object.defineProperty(event, 'keyCode', { value: keyCode });
+          window.dispatchEvent(event);
+          window.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        }
+        const desktopCommands = sent.slice(desktopStart).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
+        const desktopPassed = JSON.stringify(desktopCommands.map((message) => message.type))
+          === JSON.stringify(['next', 'previous', 'pause', 'next', 'previous', 'previous', 'next']);
+        const passed = quickActionsPassed && desktopPassed;
+        document.getElementById('result').textContent = JSON.stringify({ passed, quickActionsPassed, desktopPassed, desktopCommands, sent, countBeforeUnknown, collapsed, expanded });
         document.title = passed ? 'PASS' : 'FAIL';
         }
       } catch (error) {

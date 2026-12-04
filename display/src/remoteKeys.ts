@@ -162,11 +162,11 @@ export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
  */
 export function playerRemoteAction(
   event: RemoteKeyEvent,
-  tvRemote: boolean,
+  samsungRemote: boolean,
   menuActive = false,
 ): RemoteAction | null {
   const action = remoteAction(event);
-  if (!tvRemote || action === 'back') return action;
+  if (!samsungRemote || action === 'back') return action;
 
   // Explicit skip buttons control zoom even if the menu has focus. Tizen
   // numbers take priority when the browser reports an inconsistent key name.
@@ -182,7 +182,16 @@ export function playerRemoteAction(
   return action;
 }
 
-/** Remote-specific keys identify a TV even when its browser reports a desktop UA. */
+/**
+ * Only distinctive Samsung/Tizen numeric codes may activate the Samsung zoom
+ * profile on a desktop-looking browser. Ordinary media key names, X11 names,
+ * channel keys and standard arrow codes also occur on non-Samsung devices.
+ */
+export function isSamsungRemoteSignal(event: RemoteKeyEvent): boolean {
+  return [10009, 10252, 10232, 10233].includes(event.keyCode ?? -1);
+}
+
+/** Generic remote/media input signal for overlay policy, not platform identity. */
 export function isTvRemoteSignal(event: RemoteKeyEvent): boolean {
   return [10009, 10252, 10232, 10233, 412, 413, 415, 417, 427, 428].includes(event.keyCode ?? -1)
     || [event.key, event.code].some((name) => Boolean(name && /^(?:Media(?:Track|Play|Pause|Stop|FastForward|Rewind)|XF86|Channel(?:Up|Down)|BrowserBack$|GoBack$|Back$|Return$)/.test(name)));

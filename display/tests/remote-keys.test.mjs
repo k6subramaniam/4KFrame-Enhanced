@@ -8,7 +8,7 @@ const source = await readFile(sourceUrl, 'utf8');
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { remoteAction, playerRemoteAction, describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
+const { remoteAction, playerRemoteAction, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
   await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('Samsung Tizen numeric key codes resolve, which is the whole point of the module', () => {
@@ -178,4 +178,22 @@ test('remote menu navigation, channel keys and desktop mappings remain available
   assert.equal(playerRemoteAction({ key: 'ArrowDown' }, false), 'down');
   assert.equal(playerRemoteAction({ key: 'MediaTrackNext' }, false), 'next');
   assert.equal(describeRemoteKey({ keyCode: 10233 }, 'zoom-in'), '- / - / 10233 -> zoom-in');
+});
+
+test('only distinctive Tizen numeric keys activate the Samsung zoom profile on an unknown browser', () => {
+  for (const keyCode of [10009, 10252, 10232, 10233]) {
+    assert.equal(isSamsungRemoteSignal({ keyCode }), true);
+  }
+  for (const event of [
+    { key: 'MediaPlayPause', keyCode: 179 },
+    { key: 'MediaTrackNext', keyCode: 176 },
+    { key: 'MediaTrackPrevious', keyCode: 177 },
+    { key: 'XF86AudioNext' },
+    { code: 'MediaTrackPrevious' },
+    { key: 'ChannelDown', keyCode: 428 },
+    { key: 'BrowserBack' },
+    { key: 'ArrowUp', keyCode: 38 },
+    { key: 'ArrowDown', keyCode: 40 },
+  ]) assert.equal(isSamsungRemoteSignal(event), false, JSON.stringify(event));
+  assert.equal(isTvRemoteSignal({ key: 'MediaTrackNext' }), true, 'generic overlay policy remains available');
 });

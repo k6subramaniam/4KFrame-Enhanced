@@ -29,7 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
+import { describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -671,7 +671,7 @@ function initVideoDiagnostics(): void {
         + ` pump=${videoFramePumpHandle ? 'on' : 'off'}`
         + ` tick=${paintTickTimer === undefined ? 'off' : 'on'}`,
       `tizen     registered=${tizenRegisteredKeys.length ? tizenRegisteredKeys.join(',') : '(none — not a Tizen app)'}`,
-      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
+      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} samsungZoom=${samsungRemoteDetected} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
       'keys      key / code / keyCode -> action',
       ...(recentRemoteKeys.length ? recentRemoteKeys.map((line) => `          ${line}`) : ['          (press a remote button)']),
     ].join('\n');
@@ -1153,7 +1153,9 @@ const publicVideoDuration = document.getElementById('public-video-duration') as 
 const zoomPanSection = document.getElementById('public-zoom-pan-section') as HTMLElement | null;
 const zoomPanToggle = document.getElementById('public-zoom-pan-toggle') as HTMLButtonElement | null;
 const ZOOM_PAN_COLLAPSE_STORAGE_KEY = '4kframe.publicControls.zoomPanOpen';
-let tvRemoteDetected = isSamsungTv(navigator.userAgent);
+// Keep platform-specific mapping separate from generic keyboard/remote input.
+let samsungRemoteDetected = isSamsungTv(navigator.userAgent);
+let tvRemoteDetected = samsungRemoteDetected;
 let controlTimeouts = controlIdleTimeouts(navigator.userAgent);
 const remotePointerGuard = new RemotePointerGuard();
 let pendingPointerReveal: ReturnType<typeof window.setTimeout> | undefined;
@@ -1272,6 +1274,9 @@ function registerPointerMovement(event: MouseEvent): void {
 }
 
 function noteRemoteInput(event: KeyboardEvent): void {
+  // Standard media keys are common on desktop keyboards and other TV platforms.
+  // Do not use them to enable the Samsung-specific zoom profile.
+  if (!samsungRemoteDetected && isSamsungRemoteSignal(event)) samsungRemoteDetected = true;
   if (!tvRemoteDetected && isTvRemoteSignal(event)) {
     tvRemoteDetected = true;
     // A remote can reveal that a desktop-looking browser is actually a TV.
@@ -1780,7 +1785,7 @@ function wireRemote(): void {
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
       && isPublicControlTarget(target);
-    const action = playerRemoteAction(e, tvRemoteDetected, inControls);
+    const action = playerRemoteAction(e, samsungRemoteDetected, inControls);
     noteRemoteKey(e, action);
     if (!action) return;
 
