@@ -152,18 +152,57 @@ export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
   return byNumber ?? null;
 }
 
-/** Remote-specific keys identify a TV even when its browser reports a desktop UA. */
+/**
+ * The Samsung playback remote's top/bottom skip buttons control zoom on the
+ * display. Depending on TV/browser mode, they arrive as MediaTrackNext /
+ * MediaTrackPrevious, their Tizen numbers, or ordinary Up / Down arrows.
+ *
+ * Keep remoteAction's general mapping intact for other devices and for menu
+ * navigation. Channel and keyboard next/previous remain media navigation.
+ */
+export function playerRemoteAction(
+  event: RemoteKeyEvent,
+  samsungRemote: boolean,
+  menuActive = false,
+): RemoteAction | null {
+  const action = remoteAction(event);
+  if (!samsungRemote || action === 'back') return action;
+
+  // Explicit skip buttons control zoom even if the menu has focus. Tizen
+  // numbers take priority when the browser reports an inconsistent key name.
+  if (event.keyCode === 10233) return 'zoom-in';
+  if (event.keyCode === 10232) return 'zoom-out';
+  if ([event.key, event.code].some((name) => name === 'MediaTrackNext' || name === 'XF86AudioNext')) return 'zoom-in';
+  if ([event.key, event.code].some((name) => name === 'MediaTrackPrevious' || name === 'XF86AudioPrev')) return 'zoom-out';
+
+  if (!menuActive) {
+    if (action === 'up') return 'zoom-in';
+    if (action === 'down') return 'zoom-out';
+  }
+  return action;
+}
+
+/**
+ * Only distinctive Samsung/Tizen numeric codes may activate the Samsung zoom
+ * profile on a desktop-looking browser. Ordinary media key names, X11 names,
+ * channel keys and standard arrow codes also occur on non-Samsung devices.
+ */
+export function isSamsungRemoteSignal(event: RemoteKeyEvent): boolean {
+  return [10009, 10252, 10232, 10233].includes(event.keyCode ?? -1);
+}
+
+/** Generic remote/media input signal for overlay policy, not platform identity. */
 export function isTvRemoteSignal(event: RemoteKeyEvent): boolean {
   return [10009, 10252, 10232, 10233, 412, 413, 415, 417, 427, 428].includes(event.keyCode ?? -1)
     || [event.key, event.code].some((name) => Boolean(name && /^(?:Media(?:Track|Play|Pause|Stop|FastForward|Rewind)|XF86|Channel(?:Up|Down)|BrowserBack$|GoBack$|Back$|Return$)/.test(name)));
 }
 
 /** One-line description of a press for the `?debug=1` panel on a TV with no devtools. */
-export function describeRemoteKey(event: RemoteKeyEvent): string {
+export function describeRemoteKey(event: RemoteKeyEvent, action = remoteAction(event)): string {
   const key = event.key && event.key !== 'Unidentified' ? event.key : '-';
   const code = event.code || '-';
   const num = typeof event.keyCode === 'number' && event.keyCode ? event.keyCode : '-';
-  return `${key} / ${code} / ${num} -> ${remoteAction(event) ?? 'ignored'}`;
+  return `${key} / ${code} / ${num} -> ${action ?? 'ignored'}`;
 }
 
 /**
