@@ -29,8 +29,8 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { describeRemoteKey, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
-import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, type ControlInput } from './controlIdle.js';
+import { describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, remoteAction } from './remoteKeys.js';
+import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const video = document.getElementById('video') as HTMLVideoElement;
@@ -671,6 +671,7 @@ function initVideoDiagnostics(): void {
         + ` pump=${videoFramePumpHandle ? 'on' : 'off'}`
         + ` tick=${paintTickTimer === undefined ? 'off' : 'on'}`,
       `tizen     registered=${tizenRegisteredKeys.length ? tizenRegisteredKeys.join(',') : '(none — not a Tizen app)'}`,
+      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
       'keys      key / code / keyCode -> action',
       ...(recentRemoteKeys.length ? recentRemoteKeys.map((line) => `          ${line}`) : ['          (press a remote button)']),
     ].join('\n');
@@ -1152,8 +1153,13 @@ const publicVideoDuration = document.getElementById('public-video-duration') as 
 const zoomPanSection = document.getElementById('public-zoom-pan-section') as HTMLElement | null;
 const zoomPanToggle = document.getElementById('public-zoom-pan-toggle') as HTMLButtonElement | null;
 const ZOOM_PAN_COLLAPSE_STORAGE_KEY = '4kframe.publicControls.zoomPanOpen';
-const samsungTv = isSamsungTv(navigator.userAgent);
-const { dimMs: CONTROL_DIM_TIMEOUT_MS, hideMs: CONTROL_HIDE_TIMEOUT_MS } = controlIdleTimeouts(navigator.userAgent);
+let tvRemoteDetected = isSamsungTv(navigator.userAgent);
+let controlTimeouts = controlIdleTimeouts(navigator.userAgent);
+const remotePointerGuard = new RemotePointerGuard();
+let pendingPointerReveal: ReturnType<typeof window.setTimeout> | undefined;
+// Focus alone is not proof the user wants the remote menu: Samsung can
+// spatially focus a control while switching media. Return explicitly opts in.
+let keyboardControlsActive = false;
 let controlDimTimer: ReturnType<typeof window.setTimeout> | undefined;
 let controlHideTimer: ReturnType<typeof window.setTimeout> | undefined;
 let publicTimelineScrubbing = false;
@@ -1188,9 +1194,19 @@ function clearControlIdleTimers(): void {
   controlHideTimer = undefined;
 }
 
+function cancelPendingPointerReveal(): void {
+  window.clearTimeout(pendingPointerReveal);
+  pendingPointerReveal = undefined;
+}
+
 function showBottomController(): void {
+  cancelPendingPointerReveal();
   bottomController?.classList.remove('is-hidden', 'is-dim');
   controlsToggle?.classList.remove('is-hidden');
+  for (const element of [bottomController, controlsToggle]) {
+    element?.removeAttribute('inert');
+    element?.removeAttribute('aria-hidden');
+  }
   // The Controls pill sits at low opacity and previously only brightened on hover or
   // focus-visible — neither of which a TV remote produces, leaving it invisible. Tie it to
   // the same activity signal as the bottom bar. Keeping it faint when idle also avoids
@@ -1200,9 +1216,15 @@ function showBottomController(): void {
 
 /** Return to a clean, full-screen display and remove stale remote focus. */
 function hidePlayerControls(): void {
+  cancelPendingPointerReveal();
+  keyboardControlsActive = false;
   bottomController?.classList.add('is-hidden');
   controlsToggle?.classList.add('is-hidden');
   controlsToggle?.classList.remove('is-active');
+  for (const element of [bottomController, controlsToggle]) {
+    element?.setAttribute('inert', '');
+    element?.setAttribute('aria-hidden', 'true');
+  }
   if (publicControls && !publicControls.hidden) setControlsOpen(false, false);
   if (isPublicControlTarget(document.activeElement)) {
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1216,8 +1238,8 @@ function scheduleControlIdle(): void {
   clearControlIdleTimers();
   controlDimTimer = window.setTimeout(() => {
     bottomController.classList.add('is-dim');
-  }, CONTROL_DIM_TIMEOUT_MS);
-  controlHideTimer = window.setTimeout(hidePlayerControls, CONTROL_HIDE_TIMEOUT_MS);
+  }, controlTimeouts.dimMs);
+  controlHideTimer = window.setTimeout(hidePlayerControls, controlTimeouts.hideMs);
 }
 
 function registerPublicControlActivity(): void {
@@ -1225,11 +1247,38 @@ function registerPublicControlActivity(): void {
   scheduleControlIdle();
 }
 
-/** Samsung button/focus activity must not wake the overlay, but pointer movement can. */
+/** Only deliberate pointer/touch or control-menu interaction can reveal controls. */
 function registerAmbientControlActivity(input: ControlInput): void {
-  if (shouldRevealPlayerControls(samsungTv, bottomControllerVisible(), input)) {
+  if (input !== 'remote' && !remotePointerGuard.allowsPointer(performance.now())) return;
+  if (input === 'focus' && !bottomControllerVisible()) return;
+  if (shouldRevealPlayerControls(tvRemoteDetected, bottomControllerVisible(), input)) {
     registerPublicControlActivity();
   }
+}
+
+function registerPointerMovement(event: MouseEvent): void {
+  if (!remotePointerGuard.noteMovement(performance.now(), event.clientX, event.clientY)) return;
+  if (bottomControllerVisible()) {
+    registerAmbientControlActivity('pointer-move');
+    return;
+  }
+  // Defer opening (not closing) so keydown can cancel even if an emulated
+  // pointermove arrived just before it. Do not reset this timer on every move.
+  if (pendingPointerReveal !== undefined) return;
+  pendingPointerReveal = window.setTimeout(() => {
+    pendingPointerReveal = undefined;
+    registerAmbientControlActivity('pointer-move');
+  }, POINTER_REVEAL_DELAY_MS);
+}
+
+function noteRemoteInput(event: KeyboardEvent): void {
+  if (!tvRemoteDetected && isTvRemoteSignal(event)) {
+    tvRemoteDetected = true;
+    // A remote can reveal that a desktop-looking browser is actually a TV.
+    controlTimeouts = controlIdleTimeouts('Tizen');
+  }
+  remotePointerGuard.noteRemote(performance.now());
+  cancelPendingPointerReveal();
 }
 
 /**
@@ -1279,19 +1328,9 @@ function moveControlFocus(delta: number): boolean {
 
 /** Leave the control layer and hand the remote back to slideshow navigation. */
 function exitControlFocus(): void {
+  keyboardControlsActive = false;
   (document.activeElement as HTMLElement | null)?.blur?.();
-  scheduleControlIdle();
-}
-
-/**
- * Is this press eligible to refresh the on-screen controls? The device policy separately decides whether to reveal them.
- *
- * Back has its own visibility rules in wireRemote; do not change visibility before
- * that handler gets a chance to decide whether to open, collapse, or dismiss the controls.
- */
-function isDisplayRemoteKey(event: KeyboardEvent): boolean {
-  const action = remoteAction(event);
-  return action !== null && action !== 'back';
+  if (bottomControllerVisible()) scheduleControlIdle();
 }
 
 function setControlsOpen(open: boolean, revealController = true): void {
@@ -1666,39 +1705,50 @@ function wirePublicControls(): void {
   // Selects/ranges/groups inside the shared settings panel are wired by
   // wireSharedSettings() (called from renderSharedSettings), so they need no wiring here.
 
-  const revealOnPointerMove = (): void => registerAmbientControlActivity('pointer-move');
-  window.addEventListener('pointermove', revealOnPointerMove, { passive: true });
-  // Older Samsung browsers may only expose mouse events for the on-screen pointer.
-  if (samsungTv && typeof PointerEvent === 'undefined') {
-    window.addEventListener('mousemove', revealOnPointerMove, { passive: true });
-  }
+  window.addEventListener('pointermove', registerPointerMovement, { passive: true });
+  // Some Samsung browsers emit only mousemove even when PointerEvent exists.
+  // The guard deduplicates the pair and filters stationary events.
+  window.addEventListener('mousemove', registerPointerMovement, { passive: true });
+  const pointerPressed = (e: MouseEvent, touch = false): void => {
+    if (!remotePointerGuard.allowsPointer(performance.now())) return;
+    // Desktop mouse users can still use keyboard controls after clicking one.
+    if (!tvRemoteDetected && bottomControllerVisible() && isPublicControlTarget(e.target)) {
+      keyboardControlsActive = true;
+    }
+    registerAmbientControlActivity(touch ? 'touch' : 'pointer');
+  };
   window.addEventListener('pointerdown', (e) => {
-    registerAmbientControlActivity(e.pointerType === 'touch' || e.pointerType === 'pen' ? 'touch' : 'pointer');
+    pointerPressed(e, e.pointerType === 'touch' || e.pointerType === 'pen');
   }, { passive: true });
+  if (typeof PointerEvent === 'undefined') {
+    document.addEventListener('mousedown', (e) => pointerPressed(e), { passive: true });
+  }
   window.addEventListener('touchstart', () => registerAmbientControlActivity('touch'), { passive: true });
   window.addEventListener('focusin', (e) => {
-    if (isPublicControlTarget(e.target)) registerAmbientControlActivity('focus');
+    if (isPublicControlTarget(e.target) && bottomControllerVisible()) registerAmbientControlActivity('focus');
   });
   window.addEventListener('focusout', (e) => {
-    if (isPublicControlTarget(e.target) && (!samsungTv || bottomControllerVisible())) scheduleControlIdle();
+    if (isPublicControlTarget(e.target) && bottomControllerVisible()) scheduleControlIdle();
   });
-
-  window.addEventListener('keydown', (e) => {
-    // On Samsung, only keyboard activity within an open control layer refreshes it.
-    // Playback keys are handled below without showing or extending the overlay.
-    if (isDisplayRemoteKey(e) && (!samsungTv || (bottomControllerVisible() && isPublicControlTarget(e.target)))) {
-      registerAmbientControlActivity('remote');
-    }
-    if (!samsungTv && e.key === 'Escape' && publicControls && !publicControls.hidden) {
-      setControlsOpen(false);
-      controlsToggle?.focus({ preventScroll: true });
+  // Prevent a synthesized activation after a playback key from waking the
+  // just-dismissed controls. Explicit menu keyboard activation is still native.
+  window.addEventListener('click', (e) => {
+    if (!keyboardControlsActive && !remotePointerGuard.allowsPointer(performance.now())
+        && isPublicControlTarget(e.target)) {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
+  }, { capture: true });
+  // Tab is an explicit request for keyboard access, not playback navigation.
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      keyboardControlsActive = true;
+      registerPublicControlActivity();
     }
   }, { capture: true });
 
   setControlsOpen(false, false);
-  if (samsungTv) hidePlayerControls();
+  hidePlayerControls();
   // Optional explicit open command for devices where the browser intercepts Return.
   if (new URLSearchParams(window.location.search).get('controls') === '1') registerPublicControlActivity();
   syncPublicControls();
@@ -1707,8 +1757,8 @@ function wirePublicControls(): void {
 /**
  * Whether the bottom control bar is currently on screen.
  *
- * It auto-hides after CONTROL_HIDE_TIMEOUT_MS of no input. On Samsung, Return can
- * reopen the hidden remote; other devices retain their previous Back behavior.
+ * It auto-hides after the device's idle timeout. Return can reopen the hidden
+ * remote independently of browser identification.
  */
 function bottomControllerVisible(): boolean {
   return Boolean(bottomController) && !bottomController!.classList.contains('is-hidden');
@@ -1720,22 +1770,33 @@ function isCastReceiver(): boolean {
 }
 
 function wireRemote(): void {
+  window.addEventListener('keyup', (e) => {
+    if (remoteAction(e)) noteRemoteInput(e);
+  }, { capture: true });
   window.addEventListener('keydown', (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    const inControls = (!samsungTv || bottomControllerVisible())
-      && (Boolean(target?.closest('#public-settings')) || isPublicControlTarget(target));
     const action = remoteAction(e);
     noteRemoteKey(e);
     if (!action) return;
+    // Capture before the browser's spatial navigation/default button activation.
+    // This must work even if a Samsung browser reports a generic desktop UA.
+    noteRemoteInput(e);
+    const target = e.target instanceof Element ? e.target : document.activeElement;
+    const inControls = bottomControllerVisible() && keyboardControlsActive
+      && isPublicControlTarget(target);
 
-    // Samsung Return (including numeric Tizen code 10009) is the deliberate way
-    // to reach the controls without waking them on every playback/navigation key.
-    if (samsungTv && action === 'back' && bottomController && publicControls && controlsToggle) {
+    // Return deliberately enters the remote menu, even if the pointer happened
+    // to reveal it already. Escape is the equivalent keyboard shortcut. Do not
+    // intercept ordinary desktop Backspace while the player controls are hidden.
+    const explicitBack = tvRemoteDetected || isCastReceiver() || e.key === 'Escape'
+      || e.keyCode === 27 || bottomControllerVisible();
+    if (action === 'back' && explicitBack && bottomController && publicControls && controlsToggle) {
       e.preventDefault();
       if (e.repeat) return;
-      if (!bottomControllerVisible()) {
+      if (!bottomControllerVisible() || !keyboardControlsActive) {
+        keyboardControlsActive = true;
         setControlsOpen(false);
-        moveControlFocus(1);
+        controlsToggle.focus({ preventScroll: true });
+        if (document.activeElement !== controlsToggle) moveControlFocus(1);
       } else if (!publicControls.hidden) {
         setControlsOpen(false);
         controlsToggle.focus({ preventScroll: true });
@@ -1745,36 +1806,38 @@ function wireRemote(): void {
       return;
     }
 
-    // Dedicated Samsung transport buttons always operate playback, even if the
-    // pointer or Return previously opened the controls. Arrows/Enter still operate
-    // focused controls so the remote UI is usable when explicitly opened.
-    const samsungTransport = samsungTv && [
+    // Dedicated transport buttons always operate playback, regardless of focus.
+    // D-pad and Enter operate the menu only after explicit keyboard entry.
+    const transport = [
       'next', 'previous', 'seek-forward', 'seek-back', 'play-pause', 'play', 'pause', 'stop',
     ].includes(action);
 
-    // --- Focus is on a control: arrows rove between controls, Back/Up leaves. ---
-    if (inControls && !samsungTransport) {
+    if (inControls && !transport) {
       switch (action) {
         case 'right': case 'down':
-          if (moveControlFocus(1)) e.preventDefault();
+          moveControlFocus(1);
+          e.preventDefault();
           registerAmbientControlActivity('remote');
           return;
         case 'left':
-          if (moveControlFocus(-1)) e.preventDefault();
+          moveControlFocus(-1);
+          e.preventDefault();
           registerAmbientControlActivity('remote');
           return;
         case 'up':
           // At the top of the list, Up returns to the slideshow rather than trapping.
-          if (!moveControlFocus(-1)) exitControlFocus();
+          if (!moveControlFocus(-1)) {
+            exitControlFocus();
+            hidePlayerControls();
+          } else {
+            registerAmbientControlActivity('remote');
+          }
           e.preventDefault();
           return;
         case 'back':
-          // Chromecast's Back would otherwise exit the whole app.
-          exitControlFocus();
-          if (publicControls && !publicControls.hidden) setControlsOpen(false);
-          e.preventDefault();
-          return;
+          return; // Handled above.
         default:
+          registerAmbientControlActivity('remote');
           return; // Enter/Space etc. fall through to native activation
       }
     }
@@ -1801,17 +1864,7 @@ function wireRemote(): void {
         else goPrevious();
         break;
       case 'back':
-        // Non-Samsung: preserve browser Back while hidden, except on a Cast receiver
-        // which has no browser history to fall through to.
-        if (bottomControllerVisible() || (!samsungTv && isCastReceiver())) {
-          const open = Boolean(publicControls && !publicControls.hidden);
-          setControlsOpen(!open);
-          if (!open) moveControlFocus(1);
-          else exitControlFocus();
-          registerAmbientControlActivity('remote');
-          e.preventDefault();
-        }
-        return;
+        return; // Unclaimed desktop Backspace retains its browser behavior.
       case 'next':
         goNext();
         break;
@@ -1848,10 +1901,11 @@ function wireRemote(): void {
       default:
         return;
     }
-    if (samsungTv) hidePlayerControls();
-    else registerAmbientControlActivity('remote');
+    // Playback commands never reveal the on-screen remote, even on TVs
+    // reporting a generic browser identity or firing synthetic focus events.
+    hidePlayerControls();
     e.preventDefault();
-  });
+  }, { capture: true });
 }
 
 function setPublicControlDisabled(selector: string, disabled: boolean): void {

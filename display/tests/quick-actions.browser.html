@@ -34,9 +34,13 @@
     <script type="module">
       import { defaultConfig } from '@4kframe/shared';
 
-      const samsungRemoteTest = new URLSearchParams(location.search).has('samsungRemoteTest');
+      const remoteTestMode = new URLSearchParams(location.search).get('samsungRemoteTest');
+      const samsungRemoteTest = remoteTestMode !== null;
       if (samsungRemoteTest) {
-        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)' });
+        const userAgent = remoteTestMode === 'desktop'
+          ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0'
+          : 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)';
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
         document.getElementById('public-bottom-controller').classList.add('is-hidden');
       }
       const sent = [];
@@ -88,9 +92,16 @@
             target.dispatchEvent(event);
             return event;
           };
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          let pointerX = 10;
+          const movePointer = (name = 'pointermove') => {
+            const init = { bubbles: true, clientX: ++pointerX, clientY: 50 };
+            window.dispatchEvent(name === 'mousemove' ? new MouseEvent(name, init) : new PointerEvent(name, { ...init, pointerType: 'mouse' }));
+          };
+          // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
           for (const [key, code] of [
-            ['Unidentified', 10252], ['MediaTrackNext'], ['MediaTrackPrevious'],
-            ['ArrowRight'], ['ArrowDown'], ['MediaFastForward'], ['Enter'],
+            ['ArrowRight'], ['ArrowDown'], ['Unidentified', 10252],
+            ['MediaTrackNext'], ['MediaTrackPrevious'], ['MediaFastForward'], ['Enter'],
           ]) {
             press(key, code);
             assert(hidden(), 'Remote key revealed overlay: ' + key);
@@ -105,17 +116,40 @@
 
           fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
           const countType = (type) => sent.filter((message) => message.type === type).length;
+          await wait(500);
+          // Pointer emulation may happen just BEFORE or just AFTER keydown.
+          movePointer();
+          press('ArrowRight');
+          movePointer('mousemove');
+          await wait(150);
+          assert(hidden(), 'Pointer events surrounding a remote key must not reopen or flash the overlay');
+          window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+          movePointer();
+          await wait(150);
+          assert(hidden(), 'Remote key release must also suppress pointer emulation');
           for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ArrowDown', 'next'], ['ArrowUp', 'previous']]) {
-            window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 50 }));
-            assert(!hidden(), 'Samsung pointer movement should reveal controls');
+            await wait(500);
+            movePointer('mousemove');
+            await wait(150);
+            assert(!hidden(), 'Genuine Samsung pointer movement should reveal controls');
+            // Accidental focus must not turn the media navigation arrows into menu arrows.
+            toggle.focus();
             const count = countType(type);
-            press(key);
+            press(key, undefined, toggle);
             assert(hidden(), key + ' should dismiss the pointer-opened overlay');
             assert(countType(type) === count + 1, key + ' should navigate exactly once');
+            movePointer();
+            await wait(150);
+            assert(hidden(), 'Synthetic pointer movement must not undo the dismissal');
+            assert(controller.hasAttribute('inert'), 'Hidden controls must not accept focus or clicks');
           }
 
-          const back = press('Unidentified', 10009);
-          assert(back.defaultPrevented && !hidden() && panel.hidden, 'Samsung Return must open the compact remote and prevent browser Back');
+          await wait(500);
+          movePointer();
+          await wait(150);
+          assert(!hidden(), 'Pointer must remain able to reveal controls');
+          const back = press('Enter', 10009);
+          assert(back.defaultPrevented && !hidden() && panel.hidden, 'Samsung Return must enter the compact remote even when pointer-opened');
           assert(document.activeElement === toggle, 'Return must focus an available control');
           press('Unidentified', 10009, toggle, true);
           assert(!hidden(), 'Held Return must not immediately close the remote');
@@ -133,6 +167,7 @@
           const nextCount = countType('next');
           press('Unidentified', 10233, toggle);
           assert(hidden() && countType('next') === nextCount + 1, 'Dedicated Samsung Next must navigate and hide even with control focus');
+          await wait(500);
           window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
           assert(!hidden(), 'Explicit touch should reveal the overlay');
           press('MediaPlayPause');

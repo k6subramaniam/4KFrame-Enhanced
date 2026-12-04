@@ -8,7 +8,7 @@ const source = await readFile(sourceUrl, 'utf8');
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { remoteAction, describeRemoteKey, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
+const { remoteAction, describeRemoteKey, isTvRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
   await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('Samsung Tizen numeric key codes resolve, which is the whole point of the module', () => {
@@ -130,4 +130,13 @@ test('one unsupported key name does not cost us the rest', () => {
 
   const allThrow = { tizen: { tvinputdevice: { registerKey: () => { throw new Error('no privilege'); } } } };
   assert.deepEqual(registerTizenMediaKeys(allThrow), []);
+});
+
+test('Return is recognized even when a desktop-looking TV reports an inconsistent key name', () => {
+  assert.equal(remoteAction({ key: 'Enter', keyCode: 10009 }), 'back');
+  assert.equal(remoteAction({ key: 'Return' }), 'back');
+  assert.equal(remoteAction({ key: 'Left' }), 'left');
+  assert.equal(isTvRemoteSignal({ key: 'Enter', keyCode: 10009 }), true);
+  assert.equal(isTvRemoteSignal({ key: 'MediaTrackNext' }), true);
+  assert.equal(isTvRemoteSignal({ key: 'ArrowRight', keyCode: 39 }), false);
 });
