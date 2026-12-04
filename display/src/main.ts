@@ -1669,7 +1669,7 @@ function wirePublicControls(): void {
   const revealOnPointerMove = (): void => registerAmbientControlActivity('pointer-move');
   window.addEventListener('pointermove', revealOnPointerMove, { passive: true });
   // Older Samsung browsers may only expose mouse events for the on-screen pointer.
-  if (samsungTv && !('PointerEvent' in window)) {
+  if (samsungTv && typeof PointerEvent === 'undefined') {
     window.addEventListener('mousemove', revealOnPointerMove, { passive: true });
   }
   window.addEventListener('pointerdown', (e) => {
