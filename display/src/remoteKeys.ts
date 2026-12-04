@@ -157,8 +157,10 @@ export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
  * display. Depending on TV/browser mode, they arrive as MediaTrackNext /
  * MediaTrackPrevious, their Tizen numbers, or ordinary Up / Down arrows.
  *
- * Keep remoteAction's general mapping intact for other devices and for menu
- * navigation. Channel and keyboard next/previous remain media navigation.
+ * Vertical directional buttons are zoom on the player itself, irrespective of
+ * browser identity. Only the dedicated media-skip aliases require Samsung
+ * evidence: ordinary desktop media keys must still change tracks.
+ * Up/Down remain directional inside the explicitly opened remote menu.
  */
 export function playerRemoteAction(
   event: RemoteKeyEvent,
@@ -166,18 +168,25 @@ export function playerRemoteAction(
   menuActive = false,
 ): RemoteAction | null {
   const action = remoteAction(event);
-  if (!samsungRemote || action === 'back') return action;
+  if (action === 'back') return action;
 
-  // Explicit skip buttons control zoom even if the menu has focus. Tizen
-  // numbers take priority when the browser reports an inconsistent key name.
-  if (event.keyCode === 10233) return 'zoom-in';
-  if (event.keyCode === 10232) return 'zoom-out';
-  if ([event.key, event.code].some((name) => name === 'MediaTrackNext' || name === 'XF86AudioNext')) return 'zoom-in';
-  if ([event.key, event.code].some((name) => name === 'MediaTrackPrevious' || name === 'XF86AudioPrev')) return 'zoom-out';
+  // Explicit skip buttons control zoom on Samsung even if the menu has focus.
+  // Tizen numbers take priority over an inconsistent reported key name.
+  if (samsungRemote) {
+    if (event.keyCode === 10233) return 'zoom-in';
+    if (event.keyCode === 10232) return 'zoom-out';
+    if ([event.key, event.code].some((name) => name === 'MediaTrackNext' || name === 'XF86AudioNext')) return 'zoom-in';
+    if ([event.key, event.code].some((name) => name === 'MediaTrackPrevious' || name === 'XF86AudioPrev')) return 'zoom-out';
+    // Some TV browser modes report vertical navigation as PageUp/PageDown.
+    if (!menuActive && (event.keyCode === 33 || event.key === 'PageUp' || event.code === 'PageUp')) return 'zoom-in';
+    if (!menuActive && (event.keyCode === 34 || event.key === 'PageDown' || event.code === 'PageDown')) return 'zoom-out';
+  }
 
   if (!menuActive) {
-    if (action === 'up') return 'zoom-in';
-    if (action === 'down') return 'zoom-out';
+    // Never require a Tizen key or UA to arrive before the first directional
+    // press. A browser can send just the standard arrows for its TV remote.
+    if (action === 'up' || event.keyCode === 38 || event.code === 'ArrowUp') return 'zoom-in';
+    if (action === 'down' || event.keyCode === 40 || event.code === 'ArrowDown') return 'zoom-out';
   }
   return action;
 }

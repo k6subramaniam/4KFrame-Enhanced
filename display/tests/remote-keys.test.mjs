@@ -174,8 +174,10 @@ test('remote menu navigation, channel keys and desktop mappings remain available
     [{ keyCode: 10009 }, 'back'],
     [{ key: 'n' }, 'next'],
   ]) assert.equal(playerRemoteAction(event, true), expected, JSON.stringify(event));
-  assert.equal(playerRemoteAction({ key: 'ArrowUp' }, false), 'up');
-  assert.equal(playerRemoteAction({ key: 'ArrowDown' }, false), 'down');
+  assert.equal(playerRemoteAction({ key: 'ArrowUp' }, false), 'zoom-in');
+  assert.equal(playerRemoteAction({ key: 'ArrowDown' }, false), 'zoom-out');
+  assert.equal(playerRemoteAction({ key: 'ArrowUp' }, false, true), 'up');
+  assert.equal(playerRemoteAction({ key: 'ArrowDown' }, false, true), 'down');
   assert.equal(playerRemoteAction({ key: 'MediaTrackNext' }, false), 'next');
   assert.equal(describeRemoteKey({ keyCode: 10233 }, 'zoom-in'), '- / - / 10233 -> zoom-in');
 });
@@ -196,4 +198,21 @@ test('only distinctive Tizen numeric keys activate the Samsung zoom profile on a
     { key: 'ArrowDown', keyCode: 40 },
   ]) assert.equal(isSamsungRemoteSignal(event), false, JSON.stringify(event));
   assert.equal(isTvRemoteSignal({ key: 'MediaTrackNext' }), true, 'generic overlay policy remains available');
+});
+
+test('vertical playback arrows zoom on the very first press, with no Samsung evidence', () => {
+  for (const event of [
+    { key: 'ArrowUp' }, { key: 'Up' }, { code: 'ArrowUp' },
+    { key: 'Unidentified', keyCode: 38 }, { key: 'MediaTrackPrevious', keyCode: 38 },
+  ]) assert.equal(playerRemoteAction(event, false), 'zoom-in', JSON.stringify(event));
+  for (const event of [
+    { key: 'ArrowDown' }, { key: 'Down' }, { code: 'ArrowDown' },
+    { key: 'Unidentified', keyCode: 40 }, { key: 'MediaTrackNext', keyCode: 40 },
+  ]) assert.equal(playerRemoteAction(event, false), 'zoom-out', JSON.stringify(event));
+  assert.equal(playerRemoteAction({ key: 'MediaTrackNext', keyCode: 176 }, false), 'next');
+  assert.equal(playerRemoteAction({ key: 'MediaTrackPrevious', keyCode: 177 }, false), 'previous');
+  assert.equal(playerRemoteAction({ key: 'PageUp', keyCode: 33 }, true), 'zoom-in');
+  assert.equal(playerRemoteAction({ key: 'PageDown', keyCode: 34 }, true), 'zoom-out');
+  assert.equal(playerRemoteAction({ key: 'PageUp', keyCode: 33 }, false), 'previous');
+  assert.equal(playerRemoteAction({ key: 'PageDown', keyCode: 34 }, false), 'next');
 });
