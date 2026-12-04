@@ -30,3 +30,31 @@ export function shouldRevealPlayerControls(
 ): boolean {
   return !samsungTv || controlsVisible || input === 'touch' || input === 'pointer-move';
 }
+
+/** Wait briefly before a hidden overlay opens so a synthetic pointer event arriving
+ * just before a remote key cannot cause a flash. Ignore pointer emulation during
+ * and immediately after remote navigation, including key release. */
+export const POINTER_REVEAL_DELAY_MS = 100;
+export const REMOTE_POINTER_GUARD_MS = 450;
+
+export class RemotePointerGuard {
+  private blockedUntil = -Infinity;
+  private lastPoint: { x: number; y: number } | undefined;
+
+  noteRemote(now: number): void {
+    this.blockedUntil = now + REMOTE_POINTER_GUARD_MS;
+  }
+
+  allowsPointer(now: number): boolean {
+    return now >= this.blockedUntil;
+  }
+
+  noteMovement(now: number, x: number, y: number): boolean {
+    const previous = this.lastPoint;
+    this.lastPoint = { x, y };
+    // Samsung can emit both pointermove and mousemove for one motion, or emit
+    // repeated move events without changing the pointer's coordinates.
+    if (previous && previous.x === x && previous.y === y) return false;
+    return this.allowsPointer(now);
+  }
+}

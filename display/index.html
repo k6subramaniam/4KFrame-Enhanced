@@ -481,7 +481,7 @@
         overflow:auto; overscroll-behavior:contain; background:#101318;
         border-radius:1.3rem; scrollbar-width:thin;
       }
-      #public-bottom-controller.is-hidden { visibility:hidden; pointer-events:none; }
+      #public-bottom-controller.is-hidden { display:none !important; visibility:hidden !important; pointer-events:none !important; }
       #public-bottom-controller.is-hidden * { pointer-events:none !important; }
       .public-remote-header {
         grid-column:1/-1; display:flex; align-items:center; gap:.4rem; min-width:0;
@@ -493,7 +493,7 @@
         padding:.35rem .55rem; background:#1a1e25; border:1px solid rgba(255,255,255,.14);
         border-radius:.8rem; cursor:pointer; box-shadow:none; backdrop-filter:none;
       }
-      #public-controls-toggle.is-hidden { visibility:hidden; }
+      #public-controls-toggle.is-hidden { display:none !important; visibility:hidden !important; }
       #public-remote-close { width:44px; flex:0 0 44px; border-radius:50%; font-size:1.1rem; }
       #public-remote-shortcuts { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; }
       #public-remote-shortcuts button { padding:.35rem .15rem; }
@@ -542,7 +542,7 @@
 
       <section id="public-controls" aria-label="Public slideshow controls">
         <div id="public-control-dock">
-          <nav id="public-bottom-controller" class="is-hidden" aria-label="Remote control">
+          <nav id="public-bottom-controller" class="is-hidden" inert aria-hidden="true" aria-label="Remote control">
             <div class="public-remote-header">
               <strong>Remote control</strong>
               <button id="public-controls-toggle" type="button" aria-controls="public-control-panel" aria-expanded="false" aria-label="Expand remote controls">Expand panel</button>

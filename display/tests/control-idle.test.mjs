@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/controlIdle.ts', import.meta.url),
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, REMOTE_POINTER_GUARD_MS, POINTER_REVEAL_DELAY_MS } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 const standard = { dimMs: 1800, hideMs: 3800 };
 const doubled = { dimMs: 3600, hideMs: 7600 };
@@ -50,4 +50,26 @@ test('other devices preserve the existing auto-reveal behavior', () => {
   for (const input of ['remote', 'focus', 'pointer', 'pointer-move', 'touch']) {
     assert.equal(shouldRevealPlayerControls(false, false, input), true, input);
   }
+});
+
+test('remote input blocks pointer emulation until the guard interval has elapsed', () => {
+  const guard = new RemotePointerGuard();
+  assert.equal(guard.noteMovement(0, 10, 10), true);
+  guard.noteRemote(25);
+  assert.equal(guard.noteMovement(26, 20, 10), false);
+  assert.equal(guard.noteMovement(25 + REMOTE_POINTER_GUARD_MS - 1, 30, 10), false);
+  assert.equal(guard.noteMovement(25 + REMOTE_POINTER_GUARD_MS, 30, 10), false, 'stationary emulation cannot reveal');
+  assert.equal(guard.noteMovement(25 + REMOTE_POINTER_GUARD_MS + 1, 31, 10), true);
+  guard.noteRemote(600);
+  assert.equal(guard.allowsPointer(600 + POINTER_REVEAL_DELAY_MS), false, 'a pending reveal must be cancelled by a key');
+  guard.noteRemote(800); // repeated key or release renews the guard
+  assert.equal(guard.allowsPointer(600 + REMOTE_POINTER_GUARD_MS), false);
+  assert.equal(guard.allowsPointer(800 + REMOTE_POINTER_GUARD_MS), true);
+});
+
+test('duplicate mouse and pointer events at the same coordinates do not count as new movement', () => {
+  const guard = new RemotePointerGuard();
+  assert.equal(guard.noteMovement(1, 12, 34), true);
+  assert.equal(guard.noteMovement(2, 12, 34), false);
+  assert.equal(guard.noteMovement(3, 13, 34), true);
 });

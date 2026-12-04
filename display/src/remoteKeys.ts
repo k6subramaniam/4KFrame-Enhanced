@@ -35,6 +35,10 @@ const BY_NAME: Record<string, RemoteAction> = {
   ArrowDown: 'down',
   ArrowLeft: 'left',
   ArrowRight: 'right',
+  Up: 'up',
+  Down: 'down',
+  Left: 'left',
+  Right: 'right',
 
   Enter: 'select',
   ' ': 'select',
@@ -77,6 +81,7 @@ const BY_NAME: Record<string, RemoteAction> = {
   Subtract: 'zoom-out',
   '0': 'reset-view',
 
+  Return: 'back',
   Escape: 'back',
   Backspace: 'back',
   BrowserBack: 'back',
@@ -132,15 +137,25 @@ export interface RemoteKeyEvent {
  * The action a remote key means, or null when the display has no use for it.
  *
  * `key` wins over `code` because a user typing 'n' on a keyboard means "next" while their
- * physical KeyN is irrelevant; `keyCode` is consulted last, as the TV-only fallback.
+ * physical KeyN is irrelevant; `keyCode` is consulted last except for the unambiguous
+ * Tizen Return code, which can be incorrectly labelled Enter.
  */
 export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
+  // Samsung Return is sometimes labelled Enter by a browser wrapper. The
+  // distinctive numeric Return code is unambiguous even in that case.
+  if (event.keyCode === 10009) return 'back';
   const byKey = event.key ? BY_NAME[event.key] : undefined;
   if (byKey) return byKey;
   const byCode = event.code ? BY_NAME[event.code] : undefined;
   if (byCode) return byCode;
   const byNumber = typeof event.keyCode === 'number' ? TIZEN_KEY_CODES[event.keyCode] : undefined;
   return byNumber ?? null;
+}
+
+/** Remote-specific keys identify a TV even when its browser reports a desktop UA. */
+export function isTvRemoteSignal(event: RemoteKeyEvent): boolean {
+  return [10009, 10252, 10232, 10233, 412, 413, 415, 417, 427, 428].includes(event.keyCode ?? -1)
+    || [event.key, event.code].some((name) => Boolean(name && /^(?:Media(?:Track|Play|Pause|Stop|FastForward|Rewind)|XF86|Channel(?:Up|Down)|BrowserBack$|GoBack$|Back$|Return$)/.test(name)));
 }
 
 /** One-line description of a press for the `?debug=1` panel on a TV with no devtools. */
