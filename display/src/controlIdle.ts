@@ -20,13 +20,13 @@ export function controlIdleTimeouts(
   return { dimMs: 1800 * multiplier, hideMs: 3800 * multiplier };
 }
 
-export type ControlInput = 'remote' | 'focus' | 'pointer' | 'touch';
+export type ControlInput = 'remote' | 'focus' | 'pointer' | 'pointer-move' | 'touch';
 
-/** A Samsung remote may also generate mouse/pointer or focus events. None should
- * wake a hidden overlay. Touch/pen taps and explicit open commands remain available;
- * once visible, all ordinary activity still refreshes the idle timeout. */
+/** Samsung button presses and focus/press emulation must not wake a hidden overlay.
+ * Deliberate pointer movement, touch/pen taps and explicit Return remain available.
+ * While visible, activity inside the controls still refreshes the idle timeout. */
 export function shouldRevealPlayerControls(
   samsungTv: boolean, controlsVisible: boolean, input: ControlInput,
 ): boolean {
-  return !samsungTv || controlsVisible || input === 'touch';
+  return !samsungTv || controlsVisible || input === 'touch' || input === 'pointer-move';
 }

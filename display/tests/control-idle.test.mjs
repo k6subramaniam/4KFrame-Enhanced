@@ -35,17 +35,19 @@ test('desktop, Samsung phones, Chromecast and other identified TV platforms reta
   ]) assert.deepEqual(controlIdleTimeouts(ua, {}), standard, ua);
 });
 
-test('Samsung physical remote, focus and mouse emulation never reveal hidden controls', () => {
+test('Samsung button presses and focus do not reveal hidden controls, but pointer movement does', () => {
   const samsung = isSamsungTv('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)', {});
   for (const input of ['remote', 'focus', 'pointer']) {
     assert.equal(shouldRevealPlayerControls(samsung, false, input), false, input);
     assert.equal(shouldRevealPlayerControls(samsung, true, input), true, input);
   }
   assert.equal(shouldRevealPlayerControls(samsung, false, 'touch'), true);
+  assert.equal(shouldRevealPlayerControls(samsung, false, 'pointer-move'), true);
+  assert.equal(shouldRevealPlayerControls(samsung, true, 'pointer-move'), true);
 });
 
 test('other devices preserve the existing auto-reveal behavior', () => {
-  for (const input of ['remote', 'focus', 'pointer', 'touch']) {
+  for (const input of ['remote', 'focus', 'pointer', 'pointer-move', 'touch']) {
     assert.equal(shouldRevealPlayerControls(false, false, input), true, input);
   }
 });

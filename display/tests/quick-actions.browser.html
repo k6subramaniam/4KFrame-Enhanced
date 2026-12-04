@@ -40,6 +40,7 @@
         document.getElementById('public-bottom-controller').classList.add('is-hidden');
       }
       const sent = [];
+      let fakeSocket;
       const initialConfig = { ...defaultConfig(), zoom: 1.4, panX: 0.2, panY: -0.3 };
 
       class FakeWebSocket {
@@ -51,6 +52,7 @@
         onerror = null;
 
         constructor() {
+          fakeSocket = this;
           queueMicrotask(() => {
             this.onopen?.({});
             this.onmessage?.({ data: JSON.stringify({ type: 'config', config: initialConfig }) });
@@ -78,32 +80,63 @@
           const hidden = () => controller.classList.contains('is-hidden');
           const assert = (value, message) => { if (!value) throw new Error(message); };
           assert(hidden(), 'Samsung overlay must start hidden');
-          const press = (key, keyCode) => {
-            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+          const toggle = document.getElementById('public-controls-toggle');
+          const panel = document.getElementById('public-control-panel');
+          const press = (key, keyCode, target = window, repeat = false) => {
+            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat });
             if (keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: keyCode });
-            window.dispatchEvent(event);
-            assert(hidden(), 'Remote key revealed overlay: ' + key);
+            target.dispatchEvent(event);
+            return event;
           };
-          press('Unidentified', 10252);
-          press('MediaTrackNext');
-          press('MediaTrackPrevious');
-          press('ArrowRight');
-          press('ArrowDown');
-          press('MediaFastForward');
-          press('Enter');
-          press('Unidentified', 10009);
-          window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }));
+          for (const [key, code] of [
+            ['Unidentified', 10252], ['MediaTrackNext'], ['MediaTrackPrevious'],
+            ['ArrowRight'], ['ArrowDown'], ['MediaFastForward'], ['Enter'],
+          ]) {
+            press(key, code);
+            assert(hidden(), 'Remote key revealed overlay: ' + key);
+          }
           window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' }));
-          document.getElementById('public-controls-toggle').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-          assert(hidden(), 'Remote pointer/focus emulation revealed overlay');
+          toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+          assert(hidden(), 'Remote press/focus emulation revealed overlay');
           assert(sent.some((message) => message.type === 'pause'), 'Play/pause command was lost');
           assert(sent.some((message) => message.type === 'next'), 'Next command was lost');
           assert(sent.some((message) => message.type === 'previous'), 'Previous command was lost');
           assert(sent.some((message) => message.type === 'publicConfig' && 'panX' in message.patch), 'Pan command was lost');
+
+          fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
+          const countType = (type) => sent.filter((message) => message.type === type).length;
+          for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ArrowDown', 'next'], ['ArrowUp', 'previous']]) {
+            window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 50 }));
+            assert(!hidden(), 'Samsung pointer movement should reveal controls');
+            const count = countType(type);
+            press(key);
+            assert(hidden(), key + ' should dismiss the pointer-opened overlay');
+            assert(countType(type) === count + 1, key + ' should navigate exactly once');
+          }
+
+          const back = press('Unidentified', 10009);
+          assert(back.defaultPrevented && !hidden() && panel.hidden, 'Samsung Return must open the compact remote and prevent browser Back');
+          assert(document.activeElement === toggle, 'Return must focus an available control');
+          press('Unidentified', 10009, toggle, true);
+          assert(!hidden(), 'Held Return must not immediately close the remote');
+          press('ArrowRight', undefined, toggle);
+          assert(!hidden(), 'Arrows on focused controls must keep the remote available');
+          toggle.click();
+          assert(!panel.hidden, 'Expanded settings remain accessible');
+          press('Escape', undefined, toggle);
+          assert(!hidden() && panel.hidden, 'Back must collapse expanded controls first');
+          press('Unidentified', 10009, toggle);
+          assert(hidden() && document.activeElement !== toggle, 'Back must dismiss compact controls and drop focus');
+
+          press('BrowserBack');
+          assert(!hidden(), 'Named Back key must also reopen controls');
+          const nextCount = countType('next');
+          press('Unidentified', 10233, toggle);
+          assert(hidden() && countType('next') === nextCount + 1, 'Dedicated Samsung Next must navigate and hide even with control focus');
           window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
           assert(!hidden(), 'Explicit touch should reveal the overlay');
-          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaPlayPause' }));
-          assert(!hidden(), 'Already-visible overlay should stay available');
+          press('MediaPlayPause');
+          assert(hidden(), 'Playback should dismiss the overlay again');
           document.getElementById('result').textContent = JSON.stringify({ passed: true, sent });
           document.title = 'PASS';
         } else {
