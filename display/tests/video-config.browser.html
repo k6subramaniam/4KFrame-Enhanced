@@ -47,6 +47,18 @@
 
       globalThis.WebSocket = FakeWebSocket;
 
+      // The browser fixture has a fake transport and media element, not a
+      // running backend. Resolve the player's session request deterministically
+      // before assigning src; otherwise the real Vite proxy races the assertions.
+      const realFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
+        if (url.origin === location.origin && url.pathname === '/api/display-media-session') {
+          return Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
+        }
+        return realFetch(input, init);
+      };
+
       const video = document.getElementById('video');
       let playCalls = 0;
       let rejectAudible = false;
@@ -92,7 +104,12 @@
             source: 'upload',
           }],
         });
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        // Wait for the mocked session request and playback initialization, not
+        // an arbitrary event-loop turn. Keep a bounded failure if startup breaks.
+        const deadline = performance.now() + 2000;
+        while ((!video.src || playCalls === 0) && performance.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
 
         const initialMutedPlayback = video.muted === true
           && video.defaultMuted === true
