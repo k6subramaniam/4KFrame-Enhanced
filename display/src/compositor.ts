@@ -171,6 +171,21 @@ function splitRect(r: Rect): [Rect, Rect] {
   return [{ ...r, h: half }, { x: r.x, y: r.y + half, w: r.w, h: half }];
 }
 
+/**
+ * Fit, zoom and pan for each photo on screen. A single photo uses the fill mode (blur shows
+ * the sharp image contained). Paired portrait photos always cover their half, and still
+ * take the remote's zoom and pan: before, pairs ignored them, so Up/Down did nothing.
+ */
+export function framingForSlot(
+  count: number,
+  opts: Pick<ComposeOptions, 'fillMode' | 'zoom' | 'panX' | 'panY'>,
+): { fit: 'cover' | 'contain' | 'stretch'; zoom: number; panX: number; panY: number } {
+  const zoom = Number.isFinite(opts.zoom) ? Math.min(3, Math.max(1, opts.zoom)) : 1;
+  const pan = (value: number) => (Number.isFinite(value) ? Math.min(1, Math.max(-1, value)) : 0);
+  const fit = count >= 2 ? 'cover' : opts.fillMode === 'blur' ? 'contain' : opts.fillMode;
+  return { fit, zoom, panX: pan(opts.panX), panY: pan(opts.panY) };
+}
+
 /** Compose the given items into a freshly drawn, screen-sized canvas. */
 export async function compose(items: MediaItem[], opts: ComposeOptions): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
@@ -201,13 +216,15 @@ export async function compose(items: MediaItem[], opts: ComposeOptions): Promise
 
   if (valid.length >= 2) {
     // Dual layout: split the content rect along its longer axis (side-by-side or stacked).
+    // The remote's zoom and pan apply to both halves, each within its own half.
     const [a, b] = splitRect(rect);
-    drawTransformed(ctx, valid[0].img, a, smartTransform(valid[0].item, valid[0].img, a, mediaTransform(valid[0].item, 'cover', 1, 0, 0), opts.smartFraming));
-    drawTransformed(ctx, valid[1].img, b, smartTransform(valid[1].item, valid[1].img, b, mediaTransform(valid[1].item, 'cover', 1, 0, 0), opts.smartFraming));
+    const slot = framingForSlot(2, opts);
+    drawTransformed(ctx, valid[0].img, a, smartTransform(valid[0].item, valid[0].img, a, mediaTransform(valid[0].item, slot.fit, slot.zoom, slot.panX, slot.panY), opts.smartFraming));
+    drawTransformed(ctx, valid[1].img, b, smartTransform(valid[1].item, valid[1].img, b, mediaTransform(valid[1].item, slot.fit, slot.zoom, slot.panX, slot.panY), opts.smartFraming));
   } else {
     // blur shows the sharp image "contained" over the blurred background; others use their mode.
-    const fit = opts.fillMode === 'blur' ? 'contain' : opts.fillMode;
-    const transform = smartTransform(valid[0].item, valid[0].img, rect, mediaTransform(valid[0].item, fit, opts.zoom, opts.panX, opts.panY), opts.smartFraming);
+    const slot = framingForSlot(1, opts);
+    const transform = smartTransform(valid[0].item, valid[0].img, rect, mediaTransform(valid[0].item, slot.fit, slot.zoom, slot.panX, slot.panY), opts.smartFraming);
     drawTransformed(ctx, valid[0].img, rect, transform);
   }
   return canvas;
