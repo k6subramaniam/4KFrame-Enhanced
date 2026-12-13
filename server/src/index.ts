@@ -22,7 +22,7 @@ import fastifyWebsocket from '@fastify/websocket';
 import {
   MEDIA_DIR, DISPLAY_DIST, ADMIN_DIST,
   HTTP_PORT, HTTPS_PORT, HOST, HTTPS_ENABLED,
-  detectLanAddress, detectLanIp, faceMatchEnabled,
+  detectLanAddress, detectLanIp,
 } from './env.js';
 import { initStore, getConfig, setConfig } from './store.js';
 import { registerApi } from './routes/api.js';
@@ -32,7 +32,7 @@ import { startRetentionSweep } from './retention.js';
 import { registerLiveCast } from './routes/liveCast.js';
 import { imageProcessingAvailable } from './media/images.js';
 import { videoProcessingAvailable } from './media/video.js';
-import { setFaceDetector } from './media/faceMatch.js';
+import { startFaceScanning } from './media/faceJob.js';
 import { loadOrCreateTls, type TlsMaterial } from './tls.js';
 import * as auth from './auth.js';
 import { startBackupSnapshots } from './backups.js';
@@ -181,15 +181,7 @@ async function main(): Promise<void> {
     }
   }
 
-  if (faceMatchEnabled()) {
-    try {
-      const { detectFacesLocal } = await import('./media/faceDetector.js');
-      setFaceDetector(detectFacesLocal);
-      httpApp.log.info('Smart Face Match initialized (local face boxes only).');
-    } catch (err) {
-      httpApp.log.warn(`Smart Face Match initialization failed: ${(err as Error).message}`);
-    }
-  }
+  void startFaceScanning();
 
   startSlideshow();
   startRetentionSweep();

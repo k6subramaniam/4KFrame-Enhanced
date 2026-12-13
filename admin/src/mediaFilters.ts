@@ -2,7 +2,8 @@ import { matchesActivity, type ActivityFilters, type MediaItem } from '@4kframe/
 
 export type DateField = 'uploaded' | 'created';
 export type MediaKindFilter = 'all' | 'photo' | 'video';
-export type SizeFilter = 'all' | 'under-10mb' | '10-100mb' | '100mb-1gb' | 'over-1gb' | 'unknown';
+export type SizePreset = keyof typeof SIZE_PRESETS;
+export type SizeFilter = SizePreset | { minBytes: number; maxBytes: number; label: string } | { error: string };
 
 export interface MediaFilterState extends ActivityFilters {
   query?: string;
@@ -19,6 +20,42 @@ export type DatePreset = 'today' | '7-days' | '30-days' | 'this-month' | 'last-m
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
+const units = { KB: 1024, MB, GB };
+export type SizeUnit = keyof typeof units;
+export const SIZE_PRESETS = {
+  all: 'Any size',
+  'under-10mb': 'Under 10 MB',
+  '10-100mb': '10 to <100 MB',
+  '100mb-1gb': '100 MB to <1 GB',
+  'over-1gb': '1 GB or more',
+  unknown: 'Size unknown',
+} as const;
+
+/** Parse once per edit. Keep invalid edits distinct from a deliberately cleared range. */
+export function parseSizeRange(lower: string, lowerUnit: SizeUnit, upper: string, upperUnit: SizeUnit): SizeFilter {
+  const min = lower.trim().replace(',', '.');
+  const max = upper.trim().replace(',', '.');
+  if (!min && !max) return 'all';
+  const decimal = /^(?:\d+\.?\d*|\.\d+)$/;
+  if ((min && !decimal.test(min)) || (max && !decimal.test(max))) {
+    return { error: 'Enter a positive file size or zero, such as 2.5.' };
+  }
+  const minBytes = min ? Number(min) * units[lowerUnit] : 0;
+  const maxBytes = max ? Number(max) * units[upperUnit] : Number.MAX_SAFE_INTEGER;
+  if (minBytes > Number.MAX_SAFE_INTEGER || maxBytes > Number.MAX_SAFE_INTEGER) {
+    return { error: 'File size is too large. Try a smaller number or unit.' };
+  }
+  if (minBytes > maxBytes) return { error: 'Maximum size must be at least the minimum. Check both units.' };
+  const from = min + ' ' + lowerUnit;
+  const to = max + ' ' + upperUnit;
+  const label = min && max ? from + ' – ' + to : min ? 'At least ' + from : 'Up to ' + to;
+  return { minBytes, maxBytes, label };
+}
+
+export function sizeLabel(size: SizeFilter): string {
+  if (typeof size === 'string') return SIZE_PRESETS[size];
+  return 'error' in size ? 'Check range' : size.label;
+}
 
 export const DEFAULT_MEDIA_FILTERS: MediaFilterState = {
   dateField: 'uploaded',
@@ -106,8 +143,11 @@ export function filterLibraryItems(source: MediaItem[], filters: MediaFilterStat
 
 function matchesSize(bytes: number | undefined, filter: SizeFilter): boolean {
   if (filter === 'all') return true;
-  if (filter === 'unknown') return bytes === undefined || !Number.isFinite(bytes);
-  if (bytes === undefined || !Number.isFinite(bytes)) return false;
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return filter === 'unknown';
+  if (filter === 'unknown') return false;
+  if (typeof filter !== 'string') {
+    return !('error' in filter) && bytes >= filter.minBytes && bytes <= filter.maxBytes;
+  }
   if (filter === 'under-10mb') return bytes < 10 * MB;
   if (filter === '10-100mb') return bytes >= 10 * MB && bytes < 100 * MB;
   if (filter === '100mb-1gb') return bytes >= 100 * MB && bytes < GB;
@@ -115,7 +155,7 @@ function matchesSize(bytes: number | undefined, filter: SizeFilter): boolean {
 }
 
 export function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || !Number.isFinite(bytes)) return 'Size unknown';
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return 'Size unknown';
   if (bytes >= GB) return `${(bytes / GB).toFixed(bytes >= 10 * GB ? 0 : 1)} GB`;
   if (bytes >= MB) return `${(bytes / MB).toFixed(bytes >= 10 * MB ? 0 : 1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;

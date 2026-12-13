@@ -21,7 +21,7 @@ import {
   type FrameConfig,
   type MediaItem,
 } from '@4kframe/shared';
-import { DB_FILE, DATA_DIR, MEDIA_DIR } from './env.js';
+import { DB_FILE, DATA_DIR, MEDIA_DIR, faceMatchEnabled } from './env.js';
 
 interface DbDocument {
   /** Bounded idempotency window for retried admin interactions. */
@@ -30,6 +30,8 @@ interface DbDocument {
   items: MediaItem[];
   /** Recoverable media removed from the active library. Assets stay on disk until purge. */
   trash: MediaItem[];
+  /** Operator choices survive service restarts. */
+  faceScan?: { paused: boolean; backfill: boolean };
   /** Ordered list of item ids forming the play order. */
   order: string[];
   /** Google OAuth tokens (kept server-side only). */
@@ -48,6 +50,13 @@ async function ensureDirs(): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
 }
 
+/** Never re-publish vectors embedded in legacy catalogs or imported backups. */
+function withoutDescriptors(item: MediaItem): MediaItem {
+  if (!Array.isArray(item.faces)) return item;
+  const faces = item.faces.filter(face => face?.box).map(({ embedding: _private, ...face }) => face);
+  return { ...item, faces };
+}
+
 export async function initStore(): Promise<void> {
   await ensureDirs();
   try {
@@ -62,9 +71,10 @@ export async function initStore(): Promise<void> {
         googlePhotos: { ...defaultConfig().googlePhotos, ...(parsed.config?.googlePhotos ?? {}) },
         overlays: { ...defaultConfig().overlays, ...(parsed.config?.overlays ?? {}) },
       },
-      items: (parsed.items ?? []).map((item) => ({ ...item, ...normalizeTransform(item) })),
-      trash: (parsed.trash ?? []).map((item) => ({ ...item, ...normalizeTransform(item) })),
+      items: (parsed.items ?? []).map((item) => ({ ...withoutDescriptors(item), ...normalizeTransform(item) })),
+      trash: (parsed.trash ?? []).map((item) => ({ ...withoutDescriptors(item), ...normalizeTransform(item) })),
       order: parsed.order ?? (parsed.items ?? []).map((i) => i.id),
+      faceScan: parsed.faceScan,
       googleTokens: parsed.googleTokens,
       authSecret: parsed.authSecret,
       activityReceipts: Array.isArray(parsed.activityReceipts) ? parsed.activityReceipts.slice(-4096) : [],
@@ -101,6 +111,21 @@ function flush(): Promise<void> {
   return batch;
 }
 
+// Face scans mutate only the current, still-active records. Checkpoint several
+// records in a single catalog write for large imports.
+export function faceScanPreferences() {
+  return db().faceScan ?? { paused: false, backfill: false };
+}
+
+export async function setFaceScanPreferences(prefs: ReturnType<typeof faceScanPreferences>): Promise<void> {
+  db().faceScan = prefs;
+  await flush();
+}
+
+export async function checkpointFaceScans(): Promise<void> {
+  await flush();
+}
+
 // --- Config ---
 
 export function getConfig(): FrameConfig {
@@ -131,6 +156,7 @@ export function getItem(id: string): MediaItem | undefined {
 
 export async function addItem(item: MediaItem): Promise<MediaItem> {
   const d = db();
+  if (faceMatchEnabled()) item.faceScanVersion ??= 0;
   d.items.push(item);
   d.order.push(item.id);
   await flush();
@@ -345,7 +371,7 @@ export async function restoreSafeBackup(input: unknown): Promise<{
   for (const raw of backup.items as MediaItem[]) {
     try {
       await fs.access(path.join(MEDIA_DIR, raw.file));
-      validItems.push({ ...raw, ...normalizeTransform(raw) });
+      validItems.push({ ...withoutDescriptors(raw), ...normalizeTransform(raw) });
     } catch {
       skippedMissingAssets += 1;
     }
@@ -354,7 +380,7 @@ export async function restoreSafeBackup(input: unknown): Promise<{
   for (const raw of backup.trash as MediaItem[]) {
     try {
       await fs.access(path.join(MEDIA_DIR, raw.file));
-      validTrash.push({ ...raw, ...normalizeTransform(raw) });
+      validTrash.push({ ...withoutDescriptors(raw), ...normalizeTransform(raw) });
     } catch {
       skippedMissingAssets += 1;
     }

@@ -559,6 +559,33 @@
             </form>
             <p class="muted activity-help">Views include video plays on TV. Clicks count previews and play requests. Selections count each time you add an item to a selection.</p>
           </details>
+          <details class="activity-details" id="size-filters">
+            <summary>File size <span id="size-filter-label">Any size</span></summary>
+            <div class="size-bounds">
+              <div>
+                <label for="media-size-min">Minimum</label>
+                <div class="size-bound">
+                  <input id="media-size-min" type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="0" aria-describedby="size-help size-error" />
+                  <select id="media-size-min-unit" aria-label="Minimum size unit">
+                    <option>KB</option><option selected>MB</option><option>GB</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label for="media-size-max">Maximum</label>
+                <div class="size-bound">
+                  <input id="media-size-max" type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="Any" aria-describedby="size-help size-error" />
+                  <select id="media-size-max-unit" aria-label="Maximum size unit">
+                    <option>KB</option><option selected>MB</option><option>GB</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div id="size-error" role="alert"></div>
+            <p id="size-help">Enter either limit or both. The range includes both limits.</p>
+            <div id="media-size-filter" role="group" aria-label="Quick file sizes"></div>
+            <div id="size-matches" role="status"></div>
+          </details>
           <details class="activity-details" id="date-filters">
             <summary>Dates, source &amp; cleanup</summary>
             <div class="library-filters">
@@ -580,16 +607,6 @@
               <label class="field">Uploader / source
                 <select id="media-uploader-filter"><option value="all">All uploaders</option></select>
               </label>
-              <label class="field">File size
-                <select id="media-size-filter">
-                  <option value="all">Any size</option>
-                  <option value="under-10mb">Under 10 MB</option>
-                  <option value="10-100mb">10–100 MB</option>
-                  <option value="100mb-1gb">100 MB–1 GB</option>
-                  <option value="over-1gb">1 GB+</option>
-                  <option value="unknown">Size unknown</option>
-                </select>
-              </label>
               <label class="field">Storage
                 <select id="media-storage-filter"><option value="all">All storage</option></select>
               </label>
@@ -604,6 +621,7 @@
               <button type="button" data-date-preset="clear">Any date</button>
             </div>
             <p class="muted date-help">Choose a month or both dates to review all matching items. Both days are included. Missing original dates use the library date.</p>
+            <p class="date-help" id="size-trash-note" hidden>Trash opens with the selected dates only. Check the new count before deleting permanently.</p>
             <div class="date-actions">
               <button type="button" id="media-date-delete" disabled>Review for Trash</button>
               <button type="button" id="open-trash">Open Trash</button>
@@ -618,7 +636,15 @@
         </div>
       </section>
       <details class="panel activity-details" id="people-panel">
-        <summary>People and face labels</summary>
+        <summary>People &amp; face matches <span id="face-match-count"></span></summary>
+        <div class="scan-overview">
+          <strong id="face-scan-title">Auto face match</strong>
+          <button id="face-scan-action" type="button" hidden>Scan existing media</button>
+          <span id="face-scan-status" role="status">Checking scanner…</span>
+          <progress id="face-progress" aria-label="Media scanned" hidden></progress>
+        </div>
+        <p class="muted" id="face-match-help">Tap a group to see possible matches.</p>
+        <div id="face-groups" role="group" aria-label="Possible face matches"></div>
         <div class="row people-controls">
           <label class="field">People filter
             <select id="people-filter">
@@ -631,7 +657,7 @@
           <label class="field">Label
             <select id="label-filter" disabled><option value="">Any label</option></select>
           </label>
-          <span class="muted" id="people-summary">Face matching is opt-in on the server.</span>
+          <span class="muted" id="people-summary"></span>
         </div>
       </details>
       <p class="muted" id="hint">Cast mode: click a photo to show it on the frame.</p>

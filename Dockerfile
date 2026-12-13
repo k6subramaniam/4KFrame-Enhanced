@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
     && rm -rf /var/lib/apt/lists/*
 COPY . .
 RUN mkdir -p server/models/face \
-    && cp node_modules/@vladmandic/face-api/model/tiny_face_detector_model-weights_manifest.json server/models/face/ \
-    && cp node_modules/@vladmandic/face-api/model/tiny_face_detector_model.bin server/models/face/ \
+    && cp node_modules/@vladmandic/face-api/model/tiny_face_detector_model* \
+          node_modules/@vladmandic/face-api/model/face_landmark_68_model* \
+          node_modules/@vladmandic/face-api/model/face_recognition_model* server/models/face/ \
     && npm run build
 
 FROM node:22-bookworm-slim AS runtime
@@ -26,8 +27,8 @@ ENV NODE_ENV=production
 # Production has a 9 GB container limit; leave headroom for native media processing.
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 ENV FRAME_DATA_DIR=/data
+# Leave CPU capacity for playback and admin while analyzing the library.
+ENV TF_NUM_INTRAOP_THREADS=1 TF_NUM_INTEROP_THREADS=1
 COPY --from=build /app .
-# Keep the opt-in Tiny Face Detector weights available to the runtime.
-COPY --from=build /app/server/models/face ./server/models/face
 EXPOSE 9095 9096
 CMD ["node", "server/dist/index.js"]

@@ -50,7 +50,7 @@ import {
   enqueueUpscale,
   retryVideoProcessingJob,
 } from '../media/transcode.js';
-import { enqueueFaceDetection } from '../media/faceJob.js';
+import { controlFaceScan, enqueueFaceDetection, faceScanStatus, queueMissingScans } from '../media/faceJob.js';
 import { deleteAssetsForItems } from '../media/assets.js';
 import {
   cast, next, previous, progress, getCurrent, refresh,
@@ -264,6 +264,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     await writeBackupSnapshot('pre-restore');
     try {
       const result = await restoreSafeBackup(body);
+      queueMissingScans();
       invalidateStorageCache();
       refresh();
       hub.emitEvent({ type: 'config', config: getConfig() });
@@ -394,10 +395,24 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { ok: true, item: updated };
   });
 
+  app.get('/api/admin/faces', async () => faceScanStatus());
+  app.post('/api/admin/faces', async (req, reply) => {
+    const action = (req.body as { action?: unknown } | null)?.action;
+    if (action !== 'scan' && action !== 'pause' && action !== 'resume') {
+      return reply.code(400).send({ error: 'Choose scan, pause or resume' });
+    }
+    if (!['ready', 'scanning', 'paused'].includes(faceScanStatus().state)) {
+      return reply.code(503).send({ error: 'Local face scanner is unavailable' });
+    }
+    return controlFaceScan(action);
+  });
+
   app.post('/api/media/:id/faces/rescan', async (req, reply) => {
     const item = getItem((req.params as { id: string }).id);
     if (!item) return reply.code(404).send({ error: 'media not found' });
-    enqueueFaceDetection(item);
+    if (!['ready', 'scanning'].includes(faceScanStatus().state) || !enqueueFaceDetection(item)) {
+      return reply.code(503).send({ error: 'Face scanner is off, paused or unavailable' });
+    }
     return reply.code(202).send({ ok: true, queued: true });
   });
 
@@ -476,6 +491,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     const missing = ids.filter((id) => !getTrashItem(id));
     if (missing.length) return reply.code(404).send({ error: 'trash media not found', missing });
     const restored = await restoreTrashItems(ids);
+    queueMissingScans(restored);
     refresh();
     hub.emitEvent({ type: 'library', items: listItems() });
     return { ok: true, restored: restored.map((item) => item.id) };
