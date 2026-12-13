@@ -141,9 +141,28 @@ export interface SetItemsEnabledPayload extends MediaIdsPayload {
 }
 
 export interface QueueState {
+  /** An invalidation only. Use the paged admin endpoint for large selections. */
+  truncated?: boolean;
   ids: string[];
   index: number;
   active: boolean;
+}
+
+/** Authenticated, bounded lookahead. Item IDs resolve against the admin's library. */
+export interface PlaybackQueue {
+  mode: 'ordered' | 'shuffle' | 'sequence';
+  shuffled: boolean;
+  currentId: string | null;
+  /** Zero-based position, or -1 when the player is empty. */
+  index: number;
+  total: number;
+  upcoming: string[];
+  /** Number of upcoming entries before pagination. */
+  remaining: number;
+  offset: number;
+  /** Temporary additions continue the automatic rotation on the last Next. */
+  resumeAfterQueue?: boolean;
+  photoRemainingMs: number | null;
 }
 
 /** Transient playback details reported by a connected display for the active video. */

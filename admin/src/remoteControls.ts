@@ -49,6 +49,15 @@ export function createRemoteFramingQueue(options: {
   return {
     state,
     pending: () => desired !== undefined,
+    setZoom(zoom: number): void {
+      const previous = state();
+      const next = normalizeRemoteFraming({ ...previous, zoom });
+      if (next.zoom === 1) next.panX = next.panY = 0;
+      if (next.zoom === previous.zoom && next.panX === previous.panX && next.panY === previous.panY) return;
+      desired = next;
+      options.changed();
+      void drain();
+    },
     activate(action: string): void {
       const previous = state();
       const patch = cropPreviewControlPatch(action, previous);

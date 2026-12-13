@@ -8,15 +8,10 @@
 header { flex-wrap:wrap; gap:.5rem; padding:calc(.55rem + env(safe-area-inset-top)) 1rem .55rem; background:rgba(10,13,19,.97); }
 header h1 { font-weight:750; letter-spacing:-.035em; }
 header h1 span { color:#9aabc2; font-weight:500; font-size:.8em; letter-spacing:0; }
-header .modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); background:#161b24; border:0; gap:.25rem; min-width:0; }
 header button { min-height:44px; font-size:.88rem; font-weight:600; padding:.5rem .85rem; border-radius:.65rem; }
-header .modes button.active { background:#91bfff; color:#071a33; }
-header .modes button[data-mode="delete"].active { background:#ffaaaa; color:#3b0707; }
-header #logout { display:grid; place-items:center; width:44px; padding:0; font-size:1.1rem; }
 @media(max-width:700px) {
   header { padding:calc(.25rem + env(safe-area-inset-top)) .75rem .45rem; gap:.2rem .4rem; }
   header h1 { flex:1 1 auto; }
-  header .modes { order:1; flex:1 0 100%; }
   header button { padding:.4rem .55rem; font-size:.83rem; }
   header #cast-device,header #logout { border:0; background:transparent; color:#b5d1fa; }
   header #cast-device.active { background:#213952; }
@@ -28,7 +23,7 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
 #media-filter-panel .library-panel-head { margin:0 0 .4rem; gap:.4rem; flex-wrap:wrap; }
 #media-filter-panel h2,.favorites-heading h2 { display:flex; align-items:center; gap:.5rem; margin:0; font-size:1.05rem; letter-spacing:-.02em; }
 #media-filter-panel h2 .ui-icon { color:#91bfff; }
-#media-filter-panel button, #favorites-panel button, #favorites-save-bar button, #return-to-library {
+#media-filter-panel button, #favorites-panel button, #return-to-library {
   min-width:0; min-height:44px; padding:.5rem .65rem; background:#1c2330; border-radius:.75rem;
   font-size:.84rem; font-weight:600; display:inline-flex; justify-content:center; align-items:center; gap:.38rem;
 }
@@ -37,7 +32,7 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
   background:transparent; color:#a0c8ff; padding-inline:.2rem; border-color:transparent;
 }
 #media-filter-panel #activity-now { padding:.4rem .6rem; }
-#media-filter-panel button:disabled,#favorites-panel button:disabled,#favorites-save-bar button:disabled { opacity:.5; cursor:not-allowed; }
+#media-filter-panel button:disabled,#favorites-panel button:disabled { opacity:.5; cursor:not-allowed; }
 #media-filter-panel label.field,#favorites-panel label.field { min-width:0; color:#b5c0d2; }
 .activity-search-row { display:grid; grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)); gap:.7rem; align-items:end; }
 .activity-search { position:relative; }
@@ -76,11 +71,9 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
   #media-filter-panel button,#favorites-panel button { padding-inline:.35rem; font-size:clamp(.75rem,3.5vw,.86rem); }
   .activity-search-row select,.favorites-options select { padding-inline:.35rem; font-size:clamp(.78rem,3.5vw,.9rem); }
   #media-filter-panel .date-presets { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  #media-transform-tools,#bulk-toolbar.active { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
-  #media-transform-tools button,#bulk-toolbar button { padding:.45rem .35rem; font-size:.81rem; }
+  #media-transform-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+  #media-transform-tools button { padding:.45rem .35rem; font-size:.81rem; }
   #media-selection-count { grid-area:1/2; text-align:center; }
-  #selection-count,#bulk-play { grid-column:1/-1; }
-  #bulk-toolbar { position:static; }
 }
 
 .activity-range-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.7rem; margin:.6rem 0 .8rem; }
@@ -228,7 +221,7 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
 #favorites-total { border-radius:999px; padding:.2rem .55rem; color:#c6d4e8; background:#222b39; font-size:.8rem; letter-spacing:0; font-variant-numeric:tabular-nums; }
 .favorites-help { margin:.6rem 0 0; font-size:.8rem; line-height:1.5; color:#abb8ca; }
 .favorites-options { grid-template-columns:repeat(2,minmax(0,1fr)) auto auto; align-items:end; margin-top:.9rem; border-top:1px solid var(--line); padding-top:.9rem; }
-#favorites-panel #favorites-ordered,#favorites-save-bar #favorites-save { background:#91bfff; border-color:transparent; color:#071a33; }
+#favorites-panel #favorites-ordered { background:#91bfff; border-color:transparent; color:#071a33; }
 #favorites-status { font-variant-numeric:tabular-nums; color:#c5d3e6; }
 #grid .incl,#grid .select-control { z-index:1; }
 #grid .incl::before { background:rgba(0,0,0,.8); }
@@ -237,47 +230,6 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
 @media(max-width:700px) {
   .favorites-options,.favorites-heading { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem .5rem; }
   .favorites-heading h2 { grid-column:1/-1; }
-}
-
-/* A single fixed stack prevents the selection bar from covering playback keys. */
-:root { --dock-space:9.5rem; --header-space:5rem; }
-#quick-controls {
-  position:fixed; z-index:30; bottom:calc(.55rem + env(safe-area-inset-bottom));
-  left:max(.5rem,env(safe-area-inset-left)); right:max(.5rem,env(safe-area-inset-right));
-  max-width:30rem; margin-inline:auto; display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr);
-}
-body.controls-open #quick-controls,#favorites-save-bar[hidden] { display:none; }
-#favorites-save-bar,#media-quick-dock {
-  padding:.5rem; background:#121821; border:1px solid rgba(190,212,240,.2); border-radius:1.1rem;
-  box-shadow:0 .6rem 2rem rgba(0,0,0,.5); gap:.4rem; align-items:center;
-}
-#favorites-save-bar { display:flex; }
-#favorites-selected-count { flex:1; min-width:0; font-size:.8rem; font-weight:600; overflow-wrap:anywhere; text-align:center; }
-#favorites-save-bar button { padding:.4rem .5rem; font-size:.8rem; }
-#media-quick-dock { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
-#media-quick-dock #activity-playing { grid-column:span 3; min-width:0; min-height:44px; text-align:left; padding:.15rem .45rem; background:transparent; border:0; }
-#activity-playing span { display:block; font-size:.72rem; color:#9ec7ff; }
-#activity-playing strong { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:.86rem; margin-top:.12rem; }
-#media-quick-dock #controls-toggle { position:static; min-width:0; box-shadow:none; background:#253955; color:#dbebff; font-size:clamp(.72rem,3.4vw,.84rem); padding:.3rem .1rem; min-height:44px; border-radius:.75rem; }
-#media-quick-dock .remote-key {
-  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.22rem;
-  min-width:0; min-height:54px; padding:.3rem .05rem; border-radius:.75rem;
-  background:#232d3c; touch-action:manipulation;
-}
-#media-quick-dock #activity-play { color:#071a33; background:#91bfff; border-color:transparent; }
-#media-quick-dock #activity-play::after { color:inherit; }
-#activity-repeat[aria-pressed="true"] { background:#20466d!important; border-color:#78b6ff; }
-#media-quick-dock .remote-key:disabled { opacity:.45; cursor:not-allowed; }
-#media-quick-dock .remote-key::after { font-size:.69rem; }
-:where(header,main,#quick-controls) :focus-visible { outline:2px solid #91bfff; outline-offset:2px; }
-html { scroll-padding-block:var(--header-space) calc(var(--dock-space) + env(safe-area-inset-bottom)); }
-main { padding-bottom:calc(var(--dock-space) + env(safe-area-inset-bottom)); }
-body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area-inset-bottom)); max-height:55dvh; overflow:auto; }
-@media(max-height:480px) and (min-width:580px) {
-  #quick-controls { max-width:48rem; }
-  #media-quick-dock { grid-template-columns:minmax(0,2.5fr) repeat(5,minmax(0,1fr)); }
-  #media-quick-dock #activity-playing { grid-column:span 1; }
-  #media-quick-dock .remote-key { min-height:46px; }
 }
 
 /* Compact remote: live media shortcut and direct framing, without opening settings. */
@@ -532,8 +484,6 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 }
 
 /* Move to Trash is last and set apart from the Favorites buttons. */
-#bulk-toolbar #bulk-delete { margin-left:auto; border-color:#85434a; background:#361e26; color:#ffb9b9; }
-@media(max-width:700px) { #bulk-toolbar #bulk-delete { grid-column:1/-1; margin:.6rem 0 0; } }
 
 /* Only the picture casts (or opens or deletes); the text and its buttons get more room. */
 #grid .tile { cursor:default; }
