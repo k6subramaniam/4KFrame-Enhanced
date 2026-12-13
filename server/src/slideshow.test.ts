@@ -7,10 +7,11 @@ import type { MediaItem } from '@4kframe/shared';
 
 process.env.FRAME_DATA_DIR = await mkdtemp(path.join(tmpdir(), '4kframe-slideshow-test-'));
 
-const [store, slideshow, shared] = await Promise.all([
+const [store, slideshow, shared, { hub }] = await Promise.all([
   import('./store.js'),
   import('./slideshow.js'),
   import('@4kframe/shared'),
+  import('./hub.js'),
 ]);
 
 await store.initStore();
@@ -220,6 +221,53 @@ test('refresh removes deleted queue entries and preserves the remaining order', 
   assert.deepEqual(slideshow.getQueueState().ids, ['a', 'c']);
   slideshow.next();
   assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['c']);
+});
+
+test('removing the queue item on screen shows the next entry at once and keeps it', async () => {
+  await resetStore(
+    [photo('a', 1600, 900), photo('b', 1600, 900), photo('c', 1600, 900)],
+    { playbackMediaMode: 'both' },
+  );
+  slideshow.playSequence(['a', 'b', 'c']);
+  const shown: string[][] = [];
+  const stop = hub.onEvent((event) => {
+    if (event.type === 'show') shown.push(event.items.map((item) => item.id));
+  });
+  try {
+    await store.removeItem('a');
+    slideshow.refresh();
+    assert.deepEqual(shown, [['b']], 'displays must be told about the replacement item');
+    assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['b']);
+    assert.equal(slideshow.getQueueState().index, 0);
+    slideshow.next();
+    assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['c']);
+  } finally {
+    stop();
+  }
+});
+
+test('removing an earlier queue entry keeps the item on screen where it is', async () => {
+  await resetStore(
+    [photo('a', 1600, 900), photo('b', 1600, 900), photo('c', 1600, 900)],
+    { playbackMediaMode: 'both' },
+  );
+  slideshow.playSequence(['a', 'b', 'c']);
+  slideshow.next();
+  const shown: string[][] = [];
+  const stop = hub.onEvent((event) => {
+    if (event.type === 'show') shown.push(event.items.map((item) => item.id));
+  });
+  try {
+    await store.removeItem('a');
+    slideshow.refresh();
+    assert.deepEqual(shown, []);
+    assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['b']);
+    assert.deepEqual(slideshow.getQueueState(), { ids: ['b', 'c'], index: 0, active: true });
+    slideshow.next();
+    assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['c']);
+  } finally {
+    stop();
+  }
 });
 
 test('casting an unrelated item clears the transient queue', async () => {

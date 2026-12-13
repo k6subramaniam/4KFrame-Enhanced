@@ -277,15 +277,26 @@ export function startSlideshow(): void {
 /** Re-evaluate timing after a config or library change. */
 export function refresh(): void {
   if (queueIds.length) {
+    const playingId = queueIds[queueIndex];
+    // Entries removed before the playing one shift it left; count the survivors before it.
+    const survivorsBefore = queueIds.slice(0, Math.max(0, queueIndex)).filter((id) => Boolean(getItem(id))).length;
     queueIds = queueIds.filter((id) => Boolean(getItem(id)));
     if (!queueIds.length) {
       queueIndex = -1;
       emitQueue();
-    } else {
-      queueIndex = Math.min(queueIndex, queueIds.length - 1);
-      current = [getItem(queueIds[queueIndex])!];
+    } else if (playingId !== undefined && queueIds.includes(playingId)) {
+      queueIndex = queueIds.indexOf(playingId);
+      current = [getItem(playingId)!];
       emitQueue();
       schedule();
+      return;
+    } else {
+      // The item on screen was removed: put the next surviving entry on screen now, so the
+      // display doesn't keep showing it and the timer doesn't then skip that entry.
+      queueIndex = Math.min(survivorsBefore, queueIds.length - 1);
+      current = [getItem(queueIds[queueIndex])!];
+      emitQueue();
+      show(false);
       return;
     }
   }
