@@ -8,7 +8,7 @@ const source = await readFile(sourceUrl, 'utf8');
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { remoteAction, playerRemoteAction, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
+const { remoteAction, playerRemoteAction, STANDARD_MEDIA_KEY_CODES, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
   await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('Samsung Tizen numeric key codes resolve, which is the whole point of the module', () => {
@@ -34,6 +34,39 @@ test('Samsung Tizen numeric key codes resolve, which is the whole point of the m
     // Tizen commonly sends 'Unidentified' rather than omitting `key`; it must not win.
     assert.equal(remoteAction({ key: 'Unidentified', keyCode }), expected, `Unidentified + ${keyCode}`);
   }
+});
+
+test('standard Chromium/Android media keyCodes resolve when key is empty', () => {
+  // Android TV and some Chromium builds send only the Windows virtual-key number for the
+  // media buttons, with `key` empty or 'Unidentified'.
+  const cases = [
+    [179, 'play-pause'], // MediaPlayPause
+    [176, 'next'], // MediaTrackNext
+    [177, 'previous'], // MediaTrackPrevious
+    [178, 'stop'], // MediaStop
+  ];
+  for (const [keyCode, expected] of cases) {
+    assert.equal(remoteAction({ keyCode }), expected, `keyCode ${keyCode}`);
+    assert.equal(remoteAction({ key: '', keyCode }), expected, `empty key + ${keyCode}`);
+    assert.equal(remoteAction({ key: 'Unidentified', code: '', keyCode }), expected, `Unidentified + ${keyCode}`);
+    assert.equal(STANDARD_MEDIA_KEY_CODES[keyCode], expected);
+  }
+  assert.deepEqual(Object.keys(STANDARD_MEDIA_KEY_CODES).map(Number).sort(), [176, 177, 178, 179]);
+});
+
+test('standard media keyCodes change items on the player and are not Samsung evidence', () => {
+  // Desktop keyboards send the same numbers, so they must not switch on the Samsung
+  // zoom profile, and next/previous must stay next/previous even when it is on.
+  for (const keyCode of [176, 177, 178, 179]) {
+    assert.equal(isSamsungRemoteSignal({ keyCode }), false, `keyCode ${keyCode}`);
+  }
+  for (const samsung of [false, true]) {
+    assert.equal(playerRemoteAction({ keyCode: 176 }, samsung), 'next');
+    assert.equal(playerRemoteAction({ keyCode: 177 }, samsung), 'previous');
+    assert.equal(playerRemoteAction({ keyCode: 179 }, samsung), 'play-pause');
+    assert.equal(playerRemoteAction({ keyCode: 178 }, samsung), 'stop');
+  }
+  assert.equal(describeRemoteKey({ key: 'Unidentified', keyCode: 179 }), '- / - / 179 -> play-pause');
 });
 
 test('X11 media names Chromium emits on Linux/Tizen resolve', () => {

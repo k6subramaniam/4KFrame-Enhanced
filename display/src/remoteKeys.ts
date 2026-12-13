@@ -126,6 +126,20 @@ export const TIZEN_KEY_CODES: Record<number, RemoteAction> = {
   8: 'back', // Backspace
 };
 
+/**
+ * Windows virtual-key codes for the media keys, which Chromium reports as `keyCode`.
+ *
+ * Android TV and some Chromium builds send only these, with an empty or 'Unidentified'
+ * `key`, so without them the ⏯ / ⏭ / ⏮ / ⏹ buttons would resolve to nothing. They are
+ * not Samsung evidence: a desktop keyboard's media keys send the same numbers.
+ */
+export const STANDARD_MEDIA_KEY_CODES: Record<number, RemoteAction> = {
+  179: 'play-pause', // MediaPlayPause
+  176: 'next', // MediaTrackNext
+  177: 'previous', // MediaTrackPrevious
+  178: 'stop', // MediaStop
+};
+
 /** The subset of `event`'s fields this needs, so tests can pass a plain object. */
 export interface RemoteKeyEvent {
   key?: string;
@@ -148,7 +162,9 @@ export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
   if (byKey) return byKey;
   const byCode = event.code ? BY_NAME[event.code] : undefined;
   if (byCode) return byCode;
-  const byNumber = typeof event.keyCode === 'number' ? TIZEN_KEY_CODES[event.keyCode] : undefined;
+  const byNumber = typeof event.keyCode === 'number'
+    ? TIZEN_KEY_CODES[event.keyCode] ?? STANDARD_MEDIA_KEY_CODES[event.keyCode]
+    : undefined;
   return byNumber ?? null;
 }
 
