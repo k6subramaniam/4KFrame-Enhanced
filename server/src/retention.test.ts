@@ -153,3 +153,17 @@ test('sweep moves the frame off an expired item it is currently showing', async 
   const current = slideshow.getCurrent().map((i) => i.id);
   assert.ok(!current.includes('showing'), `frame should leave the deleted item, got ${current}`);
 });
+
+test('expiry reconciles the final queued item and removes old IDs from the queue', async () => {
+  await resetLibrary();
+  for (const item of [googlePhoto('expired', 45), uploadedPhoto('kept', 2)]) {
+    await store.addItem(item);
+    await writeAssets(item);
+  }
+  assert.ok(slideshow.playSequence(['kept', 'expired']));
+  slideshow.next();
+  assert.equal(slideshow.playbackQueue(1, 0).currentId, 'expired');
+  await retention.sweepExpiredGooglePhotos();
+  assert.equal(slideshow.playbackQueue(1, 0).currentId, 'kept');
+  assert.deepEqual(slideshow.getQueueState().ids, ['kept']);
+});

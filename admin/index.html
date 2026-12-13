@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b0d12" />
+    <meta name="theme-color" content="#0a0e13" />
     <link rel="manifest" href="/admin/manifest.webmanifest" />
     <title>4KFrame · Admin</title>
     <style>
@@ -16,13 +16,10 @@
       body { margin:0; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
       header { display:flex; align-items:center; gap:1rem; padding:.8rem 1rem; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; background:rgba(7,9,13,.84); backdrop-filter:blur(18px) saturate(1.2); }
       header h1 { font-size:1.1rem; margin:0; font-weight:600; }
-      .modes { display:flex; gap:.2rem; margin-left:auto; padding:.2rem; border:1px solid var(--line); border-radius:.85rem; background:rgba(255,255,255,.035); }
       button { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:.8rem; padding:.52rem .9rem; cursor:pointer; transition:transform .12s ease,border-color .15s ease,background .15s ease,opacity .15s ease; }
       button.active { border-color:rgba(91,156,255,.6); color:#fff; background:rgba(91,156,255,.16); }
       button:hover { border-color:rgba(255,255,255,.2); }
       button:active { transform:scale(.97); }
-      .modes button { border:0; background:transparent; }
-      .modes button.active { background:rgba(91,156,255,.2); }
       main { padding:1.25rem; max-width:1100px; margin:0 auto; }
       .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:.75rem; }
       .tile { position:relative; aspect-ratio:1; border-radius:.9rem; overflow:hidden; border:1px solid var(--line); cursor:pointer; background:#000; box-shadow:0 8px 30px rgba(0,0,0,.16); }
@@ -56,9 +53,8 @@
       /* Hidden until something is selected — six buttons and "0 selected" otherwise eat
          a large slice of a phone viewport for no reason. */
       #bulk-toolbar { display:none; align-items:center; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; padding:.7rem; border:1px solid var(--line); border-radius:.8rem; background:var(--panel); }
-      #bulk-toolbar.active { display:flex; }
       #grid-empty { border:1px dashed var(--line); border-radius:.8rem; padding:2rem 1rem; text-align:center; color:var(--muted); }
-      #selection-count { min-width:6.5rem; font-weight:700; }
+      #selection-count { font-weight:700; }
       #bulk-toolbar button:disabled { opacity:.45; cursor:not-allowed; }
       #bulk-delete { color:#ff8b8b; }
       .tile.excluded img, .tile.excluded .ph { opacity:.3; filter:grayscale(1); }
@@ -66,14 +62,6 @@
       .tile .badge-transform { top:auto; bottom:2rem; left:.4rem; }
       #media-transform-tools { margin:.75rem 0; }
       body.controls-open { overflow:hidden; overscroll-behavior:none; }
-      #controls-toggle {
-        display:block; position:fixed; right:1rem; z-index:35;
-        /* Clear the iOS home indicator, which otherwise overlaps the button. */
-        bottom:calc(1rem + env(safe-area-inset-bottom));
-        min-width:6.6rem; box-shadow:0 .75rem 2.5rem rgba(0,0,0,.48);
-        background:rgba(91,156,255,.94); border-color:rgba(255,255,255,.14); color:#fff; font-weight:750;
-        backdrop-filter:blur(16px);
-      }
       #controls-backdrop {
         display:block; position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.55);
         opacity:0; pointer-events:none; transition:opacity .2s ease;
@@ -259,8 +247,6 @@
       @media (max-width: 700px) {
         header { gap:.5rem; padding:.75rem; z-index:20; }
         header h1 { font-size:1rem; }
-        .modes { gap:.35rem; }
-        .modes button { padding:.5rem .65rem; }
         button { min-height:44px; }
         main { padding:.75rem .75rem 5.25rem; }
         .ops-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -268,7 +254,6 @@
         .ops-now { grid-template-columns:46px minmax(0,1fr); }
         .ops-now img { width:46px; height:38px; }
         #drop { margin-bottom:.65rem; padding:1rem; }
-        #hint { margin:.5rem 0 .75rem; }
         #playback { grid-template-columns:repeat(4,minmax(0,1fr)); }
         #playback button { padding:.35rem; }
         #control-sheet { max-height:calc(100dvh - .75rem - env(safe-area-inset-top)); }
@@ -277,22 +262,13 @@
         #settings { padding-bottom:.25rem; }
         #settings .panel:last-child { margin-bottom:0; }
         .grid { grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:.5rem; }
-        #bulk-toolbar { position:sticky; top:4.25rem; z-index:15; align-items:stretch; }
-        #bulk-toolbar button { flex:1 1 9rem; }
-        #selection-count { flex-basis:100%; }
       }
     </style>
   </head>
-  <body>
-    <header>
-      <h1>4KFrame <span>Enhanced</span></h1>
-      <div class="modes seg" role="group" aria-label="Media action">
-        <button data-mode="cast" class="active">Cast</button>
-        <button data-mode="view">View</button>
-        <button data-mode="delete">Delete</button>
-      </div>
-      <button id="cast-device" class="hidden" title="Cast the frame to a TV">Cast TV</button>
-      <button id="logout" class="hidden" title="Lock the admin" aria-label="Lock the admin"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button>
+  <body data-screen="loading">
+    <header id="frame-header">
+      <h1><span data-symbol="copy"></span>4KFrame</h1>
+      <button id="tv-state" type="button" aria-label="View TV connection status">Checking TV…</button>
     </header>
     <div id="login" class="hidden">
       <form id="login-form">
@@ -308,7 +284,44 @@
       </form>
     </div>
     <script async src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
-    <main>
+    <main id="workspace">
+      <div id="start-message" role="status"><p>Connecting to your frame…</p>
+        <button id="retry-start" type="button" hidden>Try again</button>
+      </div>
+      <div id="mini-player" hidden></div>
+      <section id="now-playing-page" data-view="remote" aria-label="Remote" hidden></section>
+      <section id="more-page" data-view="more" hidden>
+        <div class="page-title"><h2>More</h2>
+          <button id="cast-device" class="hidden" title="Cast the frame to a TV">Cast TV</button>
+          <button id="logout" class="hidden" title="Lock the admin" aria-label="Lock the admin"><span data-symbol="lock"></span>Lock</button>
+        </div>
+        <div class="manage-links">
+          <button id="show-favorites"><span data-symbol="star"></span>Favorites</button>
+          <button id="show-trash"><span data-symbol="trash"></span>Trash</button>
+          <button id="show-dates"><span data-symbol="calendar-days"></span>Clean up by date</button>
+          <button id="show-duplicates"><span data-symbol="copy"></span>Duplicates</button>
+        </div>
+
+      <!-- On phones the drop zone, Live Cast and the settings launcher share one row of
+           buttons instead of three stacked blocks. controlSheet.ts adds the launcher here. -->
+      <div id="add-media" role="group" aria-label="Add media and open settings">
+      <div id="drop"><span class="drop-long">Drag &amp; drop photos or videos here, or </span>
+        <label class="drop-browse"><span class="drop-browse-text">browse</span><span class="drop-upload-text"><span data-symbol="upload"></span> Upload</span><input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
+      </div>
+      <section id="live-cast" aria-label="Live cast">
+        <div class="row">
+          <button id="live-cast-btn" type="button"><span data-symbol="camera"></span> Live Cast</button>
+          <span class="muted live-cast-help">Show a photo or short clip on the frame now — not saved to the library.</span>
+          <!-- No `capture` attribute: it would force the camera and hide the gallery,
+               so an already-taken photo could not be chosen. -->
+          <input id="live-cast-file" type="file" accept="image/*,video/*" hidden />
+        </div>
+        <div class="row hidden" id="live-cast-active">
+          <span class="muted" id="live-cast-status"></span>
+          <button id="live-cast-stop" type="button">Stop</button>
+        </div>
+      </section>
+      </div>
 
       <section id="ops-dashboard" class="ops-dashboard" aria-label="Frame operations dashboard">
         <div class="ops-head">
@@ -380,27 +393,7 @@
           </div>
         </details>
       </section>
-      <!-- On phones the drop zone, Live Cast and the settings launcher share one row of
-           buttons instead of three stacked blocks. controlSheet.ts adds the launcher here. -->
-      <div id="add-media" role="group" aria-label="Add media and open settings">
-      <div id="drop"><span class="drop-long">Drag &amp; drop photos or videos here, or </span>
-        <label class="drop-browse"><span class="drop-browse-text">browse</span><span class="drop-upload-text">⬆ Upload</span><input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
-      </div>
-      <section id="live-cast" aria-label="Live cast">
-        <div class="row">
-          <button id="live-cast-btn" type="button">📷 Live Cast</button>
-          <span class="muted live-cast-help">Show a photo or short clip on the frame now — not saved to the library.</span>
-          <!-- No `capture` attribute: it would force the camera and hide the gallery,
-               so an already-taken photo could not be chosen. -->
-          <input id="live-cast-file" type="file" accept="image/*,video/*" hidden />
-        </div>
-        <div class="row hidden" id="live-cast-active">
-          <span class="muted" id="live-cast-status"></span>
-          <button id="live-cast-stop" type="button">Stop</button>
-        </div>
       </section>
-      </div>
-
       <div id="controls-backdrop" aria-hidden="true"></div>
       <section id="control-sheet" role="dialog" aria-modal="true" aria-label="Frame controls" aria-hidden="true" hidden inert>
         <div id="control-sheet-header">
@@ -482,6 +475,8 @@
         </section>
         <div id="settings"></div>
       </section>
+      <section id="favorites-page" data-view="favorites" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Play favorites</h2></div>
       <section id="favorites-panel" aria-label="Favorites playback">
         <div class="favorites-heading">
           <h2><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1z" fill="currentColor" stroke="none"/></svg>Favorites <span id="favorites-total">0</span></h2>
@@ -501,81 +496,27 @@
         </div>
         <p id="favorites-status" class="muted favorites-help" aria-live="polite">Save favorites to start a slideshow.</p>
       </section>
+      </section>
+      <section data-view="filters" hidden>
       <section class="panel" id="media-filter-panel" aria-label="Media library filters">
         <div class="library-panel-content">
+          <button type="button" id="filter-back" aria-label="Close filters"></button>
           <div class="library-panel-head">
-            <h2><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Media library</h2>
-            <button id="media-filter-reset" type="button">Reset filters</button>
+            <h2>Filter media</h2>
+            <button id="media-filter-reset" type="button">Reset</button>
           </div>
-          <div class="activity-search-row">
-            <label class="field activity-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0zm-2 5 6 6"/></svg><input aria-label="Search media" id="media-search" type="search" maxlength="200" placeholder="Search by filename or caption" autocomplete="off" /></label>
-            <label class="field">Media type
-              <select id="media-kind-filter">
-                <option value="all">All media</option>
-                <option value="photo">Photos only</option>
-                <option value="video">Videos only</option>
-              </select>
-            </label>
-            <label class="field">Sort by
-              <select id="media-sort">
-                <option value="date-desc">Newest first</option>
-                <option value="date-asc">Oldest first</option>
-                <option value="filename-asc">Name A–Z</option>
-                <option value="filename-desc">Name Z–A</option>
-                <option value="size-desc">Largest first</option>
-                <option value="size-asc">Smallest first</option>
-                <option value="resolution-desc">Resolution ↓</option>
-                <option value="views-desc">Most viewed</option>
-                <option value="views-asc">Least viewed</option>
-                <option value="clicks-desc">Most clicks</option>
-                <option value="clicks-asc">Fewest clicks</option>
-                <option value="selections-desc">Most selected</option>
-                <option value="selections-asc">Least selected</option>
-                <option value="recent-viewed">Last viewed</option>
-              </select>
-            </label>
+          <select id="media-kind-filter" aria-label="Media type" hidden>
+            <option value="all">All media</option>
+            <option value="photo">Photos only</option>
+            <option value="video">Videos only</option>
+          </select>
+          <div class="find-switch" role="group" aria-label="Media type">
+            <button type="button" data-find-kind="all" aria-pressed="true">All media</button>
+            <button type="button" data-find-kind="photo" aria-pressed="false">Photos</button>
+            <button type="button" data-find-kind="video" aria-pressed="false">Videos</button>
           </div>
-          <!-- Activity shortcuts and count ranges fold into one row; the summary shows which
-               activity filter is on so nothing is hidden silently. -->
-          <details id="activity-filters" class="activity-details">
-          <summary>Activity <span id="activity-filter-label">Any count</span></summary>
-          <div class="activity-shortcuts" role="group" aria-label="Quick activity filters">
-            <button type="button" data-activity-preset="all">Any count</button>
-            <button type="button" data-activity-preset="unviewed" title="Never viewed or played" aria-label="Never viewed or played">Never viewed</button>
-            <button type="button" data-activity-preset="unclicked">Never clicked</button>
-            <button type="button" data-activity-preset="unselected">Never selected</button>
-          </div>
-          <details id="activity-ranges" class="activity-details">
-            <summary>Count ranges</summary>
-            <form id="activity-filter-form">
-              <div class="activity-range-grid">
-                <fieldset><legend>Views / plays</legend><div class="count-range-row">
-                  <label>Minimum<input id="activity-minViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
-                  <label>Maximum<input id="activity-maxViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
-                </div></fieldset>
-                <fieldset><legend>Clicks</legend><div class="count-range-row">
-                  <label>Minimum<input id="activity-minClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
-                  <label>Maximum<input id="activity-maxClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
-                </div></fieldset>
-                <fieldset><legend>Selections</legend><div class="count-range-row">
-                  <label>Minimum<input id="activity-minSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
-                  <label>Maximum<input id="activity-maxSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
-                </div></fieldset>
-              </div>
-              <button type="submit">Apply count filters</button>
-              <span id="activity-filter-error" role="alert"></span>
-            </form>
-            <p class="muted activity-help">Views include video plays on TV. Clicks count previews and play requests. Selections count each time you add an item to a selection.</p>
-          </details>
-          </details>
-          <details class="activity-details" id="size-filters">
-            <summary>File size <span id="size-filter-label">Any size</span></summary>
-            <div id="size-slider" role="group" aria-label="File size range">
-              <div class="size-slider-track" aria-hidden="true"></div>
-              <input id="media-size-low" type="range" min="0" max="1000" value="0" aria-label="Smallest file size" />
-              <input id="media-size-high" type="range" min="0" max="1000" value="1000" aria-label="Largest file size" />
-            </div>
-            <div id="size-slider-readout" aria-hidden="true">0 – No limit</div>
+          <div id="size-filters">
+            <h3>File size <span id="size-filter-label"></span></h3>
             <div class="size-bounds">
               <div>
                 <label for="media-size-min">Minimum</label>
@@ -596,61 +537,146 @@
                 </div>
               </div>
             </div>
+            <div id="size-slider" role="group" aria-label="File size range">
+              <div class="size-slider-track" aria-hidden="true"></div>
+              <input id="media-size-low" type="range" min="0" max="1000" value="0" aria-label="Smallest file size" />
+              <input id="media-size-high" type="range" min="0" max="1000" value="1000" aria-label="Largest file size" />
+            </div>
+            <div id="size-slider-readout" aria-hidden="true" hidden></div>
             <div id="size-error" role="alert"></div>
-            <p id="size-help">Drag either handle, or type an exact size. The range includes both limits. Files with no recorded size show only with Any size or Size unknown.</p>
-            <div id="media-size-filter" role="group" aria-label="Quick file sizes"></div>
-            <div id="size-matches" role="status"></div>
-          </details>
-          <details class="activity-details" id="date-filters">
-            <summary>Dates, source &amp; cleanup</summary>
-            <div class="library-filters">
-              <label class="field">Date based on
-                <select id="media-date-field">
-                  <option value="uploaded">Upload date</option>
-                  <option value="created">Original date</option>
-                </select>
-              </label>
-              <label class="field">Whole month
-                <input id="media-month" type="month" min="0001-01" max="9999-12" placeholder="YYYY-MM" />
-              </label>
-              <label class="field">From
-                <input id="media-date-start" type="date" />
-              </label>
-              <label class="field">To
-                <input id="media-date-end" type="date" />
-              </label>
-              <label class="field">Uploader / source
-                <select id="media-uploader-filter"><option value="all">All uploaders</option></select>
-              </label>
-              <label class="field">Storage
-                <select id="media-storage-filter"><option value="all">All storage</option></select>
-              </label>
+          </div>
+          <div id="find-date">
+            <div class="find-heading">
+              <h3 id="find-date-label">Upload date</h3>
+              <div class="find-switch" role="group" aria-label="Date selection">
+                <button type="button" id="find-month" aria-pressed="true">Month</button>
+                <button type="button" id="find-range" aria-pressed="false">Range</button>
+              </div>
+            </div>
+            <div id="find-month-field">
+              <input id="media-month" type="month" aria-label="Whole month" min="0001-01" max="9999-12" placeholder="YYYY-MM" />
+              <button type="button" id="clear-month" aria-label="Clear month" hidden></button>
+            </div>
+            <div id="find-range-fields" class="library-filters" hidden>
+              <label class="field">From<input id="media-date-start" type="date" /></label>
+              <label class="field">To<input id="media-date-end" type="date" /></label>
             </div>
             <div id="date-filter-error" role="alert"></div>
-            <div class="row date-presets" aria-label="Quick date ranges">
-              <button type="button" data-date-preset="today">Today</button>
-              <button type="button" data-date-preset="7-days">Last 7 days</button>
-              <button type="button" data-date-preset="30-days">Last 30 days</button>
-              <button type="button" data-date-preset="this-month">This month</button>
-              <button type="button" data-date-preset="last-month">Previous month</button>
-              <button type="button" data-date-preset="clear">Any date</button>
+          </div>
+          <div id="find-people">
+            <div class="find-heading">
+              <h3>People</h3>
+              <button type="button" id="find-auto" aria-controls="people-panel"><span>Face matching</span></button>
             </div>
-            <p class="muted date-help">Choose a month or both dates to review all matching items. Both days are included. Missing original dates use the library date.</p>
-            <p class="date-help" id="size-trash-note" hidden>Trash opens with the selected dates only. Check the new count before deleting permanently.</p>
-            <div class="date-actions">
-              <button type="button" id="media-date-delete" disabled>Review for Trash</button>
-              <button type="button" id="open-trash">Open Trash</button>
+            <div id="find-groups" role="group" aria-label="Filter by face"></div>
+            <button type="button" id="find-clear-person" hidden></button>
+          </div>
+          <details id="find-more" class="activity-details">
+            <summary>More filters <span id="find-active"></span></summary>
+            <div class="activity-search-row">
+              <label class="field activity-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0zm-2 5 6 6"/></svg><input aria-label="Search media" id="media-search" type="search" maxlength="200" placeholder="Search by filename or caption" autocomplete="off" /></label>
+              <label class="field">Sort by
+                <select id="media-sort">
+                  <option value="date-desc">Newest first</option>
+                  <option value="date-asc">Oldest first</option>
+                  <option value="filename-asc">Name A–Z</option>
+                  <option value="filename-desc">Name Z–A</option>
+                  <option value="size-desc">Largest first</option>
+                  <option value="size-asc">Smallest first</option>
+                  <option value="resolution-desc">Resolution ↓</option>
+                  <option value="views-desc">Most viewed</option>
+                  <option value="views-asc">Least viewed</option>
+                  <option value="clicks-desc">Most clicks</option>
+                  <option value="clicks-asc">Fewest clicks</option>
+                  <option value="selections-desc">Most selected</option>
+                  <option value="selections-asc">Least selected</option>
+                  <option value="recent-viewed">Last viewed</option>
+                </select>
+              </label>
+            </div>
+            <label id="find-fav"><input type="checkbox" id="find-favorites" /> Favorites only</label>
+            <details id="activity-filters" class="activity-details">
+              <summary>Activity <span id="activity-filter-label">Any count</span></summary>
+              <div class="activity-shortcuts" role="group" aria-label="Quick activity filters">
+                <button type="button" data-activity-preset="all">Any count</button>
+                <button type="button" data-activity-preset="unviewed" title="Never viewed or played" aria-label="Never viewed or played">Never viewed</button>
+                <button type="button" data-activity-preset="unclicked">Never clicked</button>
+                <button type="button" data-activity-preset="unselected">Never selected</button>
+              </div>
+              <details id="activity-ranges" class="activity-details">
+                <summary>Count ranges</summary>
+                <form id="activity-filter-form">
+                  <div class="activity-range-grid">
+                    <fieldset><legend>Views / plays</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                    <fieldset><legend>Clicks</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                    <fieldset><legend>Selections</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                  </div>
+                  <button type="submit">Apply count filters</button>
+                  <span id="activity-filter-error" role="alert"></span>
+                </form>
+                <p class="muted activity-help">Views include video plays on TV. Clicks count previews and play requests. Selections count each time you add an item to a selection.</p>
+              </details>
+            </details>
+            <details class="activity-details">
+              <summary>Quick file sizes</summary>
+              <p id="size-help">Drag either handle or type exact limits. Both limits are included. Any size also includes items with no recorded size.</p>
+              <div id="media-size-filter" role="group" aria-label="Quick file sizes"></div>
+              <div id="size-matches" role="status"></div>
+            </details>
+            <details class="activity-details" id="date-filters">
+              <summary>Dates, source &amp; cleanup</summary>
+              <div class="library-filters">
+                <label class="field">Date based on
+                  <select id="media-date-field">
+                    <option value="uploaded">Upload date</option>
+                    <option value="created">Original date</option>
+                  </select>
+                </label>
+                <label class="field">Uploader / source
+                  <select id="media-uploader-filter"><option value="all">All uploaders</option></select>
+                </label>
+                <label class="field">Storage
+                  <select id="media-storage-filter"><option value="all">All storage</option></select>
+                </label>
+              </div>
+              <div class="row date-presets" aria-label="Quick date ranges">
+                <button type="button" data-date-preset="today">Today</button>
+                <button type="button" data-date-preset="7-days">Last 7 days</button>
+                <button type="button" data-date-preset="30-days">Last 30 days</button>
+                <button type="button" data-date-preset="this-month">This month</button>
+                <button type="button" data-date-preset="last-month">Previous month</button>
+                <button type="button" data-date-preset="clear">Any date</button>
+              </div>
+              <p class="muted date-help">Choose a month or both dates to review all matching items. Both days are included. Missing original dates use the library date.</p>
+              <p class="date-help" id="size-trash-note" hidden>Trash opens with the selected dates only. Check the new count before deleting permanently.</p>
+              <div class="date-actions">
+                <button type="button" id="media-date-delete" disabled>Review for Trash</button>
+                <button type="button" id="open-trash">Open Trash</button>
+              </div>
+            </details>
+            <div class="activity-result-row">
+              <span class="muted" id="media-filter-summary" role="status">All media</span>
+              <button type="button" id="activity-now" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v13H3zM8 21h8"/></svg>Now playing</button>
+              <button id="activity-update" type="button" hidden>Activity changed · update results</button>
             </div>
           </details>
-          <div class="activity-result-row">
-            <span class="muted" id="media-filter-summary" role="status">All media</span>
-            <button type="button" id="activity-now" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v13H3zM8 21h8"/></svg>Now playing</button>
-            <button id="media-results" type="button" aria-controls="grid">View results<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></button>
-            <button id="activity-update" type="button" hidden>Activity changed · update results</button>
-          </div>
           <span id="activity-sync-status" class="muted" role="status"></span>
+          <div class="find-footer">
+            <button id="media-results" type="button" aria-controls="grid" aria-live="polite" disabled>Checking media…</button>
+          </div>
         </div>
       </section>
+      </section>
+      <section data-view="people" hidden>
       <details class="panel activity-details" id="people-panel">
         <summary>People &amp; face matches <span id="face-match-count"></span></summary>
         <div class="scan-overview">
@@ -676,6 +702,10 @@
           <span class="muted" id="people-summary"></span>
         </div>
       </details>
+      <button id="people-results" class="frame-primary" type="button">Show results</button>
+      </section>
+      <section data-view="duplicates" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Check duplicates</h2></div>
       <details class="panel activity-details" id="duplicates-panel">
         <summary>Duplicate names <span id="duplicate-count"></span></summary>
         <p class="muted duplicate-help">Files whose names match apart from copy markers such as (1), (2), [3], copy, Copy of or ~2. A trailing -1 or _2 counts only when the plain name is also in the library. Photos and videos are compared separately. The file marked Keep stays; nothing is selected until you choose.</p>
@@ -690,8 +720,27 @@
           <button id="duplicate-trash" type="button" class="danger" disabled>Move to Trash…</button>
         </div>
       </details>
-      <p class="muted" id="hint">Cast mode: click a photo to show it on the frame.</p>
-      <button id="return-to-library" type="button" hidden>← Back to results</button>
+      </section>
+      <section id="library-page" data-view="library" aria-label="Media library" hidden>
+        <div class="page-title gallery-title">
+          <button id="gallery-back" type="button" aria-label="Back" hidden><span data-symbol="chevron-left"></span></button>
+          <h2 id="gallery-title">Library</h2>
+          <span id="gallery-total"></span>
+          <button class="frame-link" id="open-filters" type="button"><span data-symbol="sliders-horizontal"></span>Filters</button>
+          <button id="library-upload" class="frame-add" type="button" aria-label="Upload media"><span data-symbol="plus"></span></button>
+        </div>
+        <div id="media-kinds" role="group" aria-label="Browse library">
+          <button data-browse="all">All media</button><button data-browse="photo">Photos</button>
+          <button data-browse="video">Videos</button><button data-browse="favorites">Favorites</button>
+        </div>
+        <div id="filter-chips" aria-label="Active filters"></div>
+        <button id="return-to-library" type="button" hidden>Back to results</button>
+        <div class="gallery-tools">
+          <button id="clear-selection" type="button" aria-label="Clear selection" hidden><span data-symbol="circle-check"></span><span id="selection-count" aria-live="polite"></span></button>
+          <label id="gallery-sort-wrap"><select id="gallery-sort" aria-label="Sort results"></select><span data-symbol="chevron-down"></span></label>
+          <button id="gallery-look" type="button" aria-label="Show media details" aria-pressed="false"><span data-symbol="list"></span></button>
+          <button id="select-visible" type="button" class="frame-link">Select all</button>
+        </div>
       <!-- Rotate and flip change the TV's current item when nothing is selected, so they stay
            folded behind one toggle instead of sitting right above the grid. -->
       <div id="media-transform-tools" class="row" role="toolbar" aria-label="Media orientation controls">
@@ -704,17 +753,18 @@
         <span id="media-selection-count" class="muted">Current item</span>
       </div>
       <div id="bulk-toolbar" role="toolbar" aria-label="Selected media actions">
-        <span id="selection-count" aria-live="polite">0 selected</span>
-        <button id="select-visible" type="button">Select all matching</button>
-        <button id="clear-selection" type="button">Clear</button>
-        <button id="bulk-favorite" type="button" data-requires-selection disabled>★ Save to Favorites</button>
-        <button id="bulk-unfavorite" type="button" data-requires-selection disabled>Remove from Favorites</button>
-        <button id="bulk-play" type="button" data-requires-selection disabled>Play selected in sequence</button>
-        <!-- Delete comes last and stands apart so it is never the button next to Favorites. -->
-        <button id="bulk-delete" type="button" data-requires-selection disabled>Move selected to Trash…</button>
+        <button id="bulk-queue" type="button" class="frame-primary" data-requires-selection disabled><span data-symbol="list-plus"></span>Add to queue</button>
+        <button id="bulk-favorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Favorite</button>
+        <button id="bulk-unfavorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Unfavorite</button>
+        <button id="bulk-play" type="button" data-requires-selection disabled><span data-symbol="play"></span>Play</button>
+        <button id="bulk-delete" type="button" data-requires-selection disabled><span data-symbol="trash"></span>Move to Trash</button>
       </div>
       <div id="grid" tabindex="-1" class="grid"></div>
       <button id="media-load-more" type="button" hidden>Show more</button>
+      <button id="play-results" class="frame-primary" type="button" hidden>Play matches</button>
+      </section>
+      <section data-view="trash" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Trash</h2></div>
       <!-- Trash is closed until asked for (Open Trash also opens it); its permanent actions no
            longer sit at the bottom of every scroll through the library. -->
       <details class="panel activity-details" id="trash-panel">
@@ -751,7 +801,26 @@
           <button type="button" id="trash-more" hidden>Show more</button>
         </div>
       </details>
+      </section>
     </main>
+    <dialog id="media-preview" aria-labelledby="preview-heading">
+      <div class="page-title"><h2 id="preview-heading"></h2><button id="preview-close" aria-label="Close preview"><span data-symbol="x"></span></button></div>
+      <div id="preview-art"></div>
+      <p id="preview-meta" class="muted"></p>
+      <div id="preview-stats"></div>
+      <button id="preview-cast" class="frame-primary"><span data-symbol="monitor"></span>Play on TV</button>
+      <div class="preview-actions">
+        <button id="preview-open">Open original</button>
+        <button id="preview-select"><span data-symbol="square-check"></span>Select</button>
+      </div>
+    </dialog>
+    <dialog id="selection-review" aria-labelledby="selection-heading">
+      <h2 id="selection-heading">Move to Trash?</h2>
+      <p id="selection-summary"></p>
+      <div id="selection-art"></div>
+      <p id="selection-warning" class="muted"></p>
+      <form method="dialog"><button value="cancel" autofocus>Cancel</button><button id="selection-confirm" value="confirm">Move to Trash</button></form>
+    </dialog>
     <dialog id="date-review" aria-labelledby="review-heading" aria-describedby="review-scope review-warning">
       <h2 id="review-heading"></h2>
       <p id="review-scope"></p>
@@ -767,20 +836,11 @@
          focus; confirmations render buttons inside and are focus-managed by main.ts. -->
     <div id="toasts" aria-live="polite" aria-atomic="false"></div>
     <script type="module" src="/src/main.ts"></script>
-    <div id="quick-controls">
-      <div id="favorites-save-bar" role="group" aria-label="Quick favorite selection" hidden>
-        <span id="favorites-selected-count" aria-live="polite">0 selected</span>
-        <button id="favorites-save" type="button">★ Save favorites</button>
-        <button id="favorites-clear" type="button" aria-label="Clear selected media">Clear</button>
-      </div>
-      <nav id="media-quick-dock" class="hidden" aria-label="Media playback controls">
-        <button id="activity-playing" type="button" title="Go to the current media in the library" aria-label="Go to media currently playing on TV" disabled><span>On TV · Find in library ↗</span><strong id="activity-now-title">Nothing playing</strong></button>
-        <button id="controls-toggle" type="button" aria-controls="control-sheet" aria-expanded="false">Remote</button>
-        <button id="activity-prev" type="button" class="remote-key handheld-key" data-label="Previous" aria-label="Previous media" disabled title="Skip to previous media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v14H4zM20 5 8 12l12 7z"/></svg></button>
-        <button id="activity-play" type="button" class="remote-key handheld-key" data-label="Pause" aria-label="Pause playback" disabled><svg class="remote-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><svg class="remote-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l14-8z"/></svg></button>
-        <button id="activity-next" type="button" class="remote-key handheld-key" data-label="Next" aria-label="Next media" disabled title="Skip to next media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h3v14h-3zM4 5l12 7-12 7z"/></svg></button>
-        <button id="activity-repeat" type="button" class="remote-key handheld-key" data-label="Repeat" aria-label="Repeat current item" aria-pressed="false" disabled><svg class="remote-icon-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l4 4-4 4M21 7H7a4 4 0 0 0-4 4v1M7 21l-4-4 4-4M3 17h14a4 4 0 0 0 4-4v-1"/></svg></button>
-      </nav>
-    </div>
+    <nav id="frame-tabs" aria-label="Admin navigation" hidden>
+      <button data-page="library" type="button"><span data-symbol="grid"></span>Library</button>
+      <button data-page="people" type="button"><span data-symbol="users"></span>People</button>
+      <button data-page="remote" type="button"><span data-symbol="monitor"></span>Remote</button>
+      <button data-page="more" type="button"><span data-symbol="ellipsis"></span>More</button>
+    </nav>
   </body>
 </html>

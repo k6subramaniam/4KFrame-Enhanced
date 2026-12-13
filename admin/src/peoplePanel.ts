@@ -92,7 +92,7 @@ export function wireScanControls() {
 
 // A poster rarely shows the exact frame that matched. Use an explicit video
 // indicator for video-only groups instead of showing the wrong person's crop.
-function groupCover({ cover, face }: FaceGroup): HTMLElement {
+export function groupCover({ cover, face }: FaceGroup): HTMLElement {
   const crop = document.createElement('span');
   crop.className = 'group-cover';
   crop.setAttribute('aria-hidden', 'true');

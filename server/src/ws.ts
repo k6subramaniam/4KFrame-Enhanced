@@ -207,7 +207,7 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
     }
 
     const send = (event: FrameEvent, serialize = () => JSON.stringify(event)) => {
-      if (socket.readyState !== socket.OPEN || (event.type === 'faces' && !authed)) return;
+      if (socket.readyState !== socket.OPEN || ((event.type === 'faces' || event.type === 'queue') && !authed)) return;
       // A stalled receiver must not accumulate unlimited pending catalog/event buffers.
       // Reconnection gets fresh state through the existing connection handshake.
       if (socket.bufferedAmount > 8 * 1024 * 1024) {

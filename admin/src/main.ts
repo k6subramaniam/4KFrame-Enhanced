@@ -1,18 +1,13 @@
-/**
- * Admin / companion PWA entrypoint.
- *
- * Provides the Cast / View / Delete modes from the original frame, drag-and-drop upload
- * of photos and videos, the settings panel, and Google Cast sender wiring.
- */
-
+/* Admin / companion PWA entrypoint. */
+import '@fontsource-variable/inter/index.css';
 import { isFavorite, playableFavorites, type PlaybackOrder, type PlaybackMediaMode, type FavoritesSort } from '@4kframe/shared';
 import type { AdminStatus, DisplayPlaybackState, FrameBackup, FrameConfig, FrameEvent, MediaItem, ProcessingJob } from '@4kframe/shared';
 import {
-  fetchItems, fetchTrash, fetchCurrent, castItem, deleteItem, upload, thumbUrl,
+  fetchItems, fetchTrash, fetchCurrent, castItem, upload, thumbUrl,
   skipNext, skipPrev, getPlayback, setPaused, setHold, seekBy, seekTo, playFavorites,
   me, login, logout, type AuthState, type Playback,
   patchMediaTransforms,
-  BULK_ID_BATCH_SIZE, setItemsEnabled, deleteItems, restoreTrashItems, purgeTrashItems, playSequence,
+  BULK_ID_BATCH_SIZE, setItemsEnabled, deleteItems, restoreTrashItems, purgeTrashItems,
   updateData, updateRemoteFraming,
   pushLiveCast, stopLiveCast,
   fetchAdminStatus, cancelProcessingJob, retryProcessingJob, clearFinishedProcessingJobs,
@@ -29,6 +24,12 @@ import { ACTIVITY_RANGES, compareActivity, getMediaActivity, isActivitySort, typ
 import { recordInteraction } from './activityClient.js';
 import { activityBadges, syncActivityInputs, updateActivityOverview, wireActivityFilters } from './activityUi.js';
 import './mediaActivity.css';
+import { wireNowPlaying } from './nowPlaying.js';
+import { wireFindMedia, syncFindMedia, filterTotals } from './findMedia.js';
+import { icon } from './icons.js';
+import { addToQueue, playQueue } from './queueApi.js';
+import { el, previewMedia, reviewSelection, showPage, showStatus, syncGallery, wireWorkspace, type Page } from './workspace.js';
+import './workspace.css';
 import { renderActiveCropPreview } from './cropPreview.js';
 import { createRemoteFramingQueue, normalizeRemoteFraming, planPlayingJump, wireRemoteHoldKeys, type RemoteFramingState } from './remoteControls.js';
 import { toast, confirmToast } from './toast.js';
@@ -59,14 +60,19 @@ import {
   sizeLabel,
 } from './mediaFilters.js';
 
-type Mode = 'cast' | 'view' | 'delete';
 type PeopleFilter = 'all' | 'has-faces' | 'similar-faces' | 'labeled';
 type SortMode =
   | 'date-desc' | 'date-asc'
   | 'filename-asc' | 'filename-desc'
   | 'size-desc' | 'size-asc'
   | 'resolution-desc' | ActivitySort;
-let mode: Mode = 'cast';
+let page: Page = 'remote';
+let previousPage: Page = 'remote';
+let resultsMode = false;
+let filtersAtOpen = '';
+let displayed: MediaItem[] = [];
+let nowPlaying: ReturnType<typeof wireNowPlaying> | undefined;
+let applyingSelection = false;
 let peopleFilter: PeopleFilter = 'all';
 let sortMode: SortMode = 'date-desc';
 let labelFilter = '';
@@ -104,9 +110,7 @@ let phonePreviewItemId: string | null = null;
 let phonePreviewUserPaused = false;
 
 const grid = document.getElementById('grid') as HTMLElement;
-const hint = document.getElementById('hint') as HTMLElement;
 const settingsRoot = document.getElementById('settings') as HTMLElement;
-const controlsToggle = document.getElementById('controls-toggle') as HTMLButtonElement | null;
 const controlsClose = document.getElementById('controls-close') as HTMLButtonElement | null;
 const controlsSheet = document.getElementById('control-sheet') as HTMLElement | null;
 const controlsBackdrop = document.getElementById('controls-backdrop') as HTMLElement | null;
@@ -168,15 +172,6 @@ const opsDetails = document.getElementById('ops-details') as HTMLDetailsElement 
 const opsBackupMeta = document.getElementById('ops-backup-meta') as HTMLElement | null;
 let opsTimer: ReturnType<typeof window.setInterval> | undefined;
 
-const HINTS: Record<Mode, string> = {
-  cast: 'Cast mode: click a photo to show it on the frame.',
-  view: 'View mode: click to open the full-size photo or video.',
-  delete: 'Delete mode: click a photo or video to move it to Trash for 30 days.',
-};
-
-/** What Enter does on a tile in each mode — announced in the tile's accessible name. */
-const MODE_VERBS: Record<Mode, string> = { cast: 'cast', view: 'open', delete: 'delete' };
-
 function fmtDuration(sec: number): string {
   const s = Math.round(sec);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -201,6 +196,7 @@ function jobTitle(job: ProcessingJob): string {
 }
 
 function renderOpsDashboard(status: AdminStatus): void {
+  showStatus(status.frame.online);
   if (opsVersion) opsVersion.textContent = status.version === 'dev' ? 'local' : `build ${status.version.slice(0, 8)}`;
 
   opsFrameDot?.classList.toggle('online', status.frame.online);
@@ -315,6 +311,7 @@ async function refreshOpsDashboard(): Promise<void> {
   try {
     renderOpsDashboard(await fetchAdminStatus());
   } catch {
+    showStatus();
     opsFrameDot?.classList.remove('online');
     opsFrameDot?.classList.add('offline');
     if (opsFrameState) opsFrameState.textContent = 'Unavailable';
@@ -384,15 +381,17 @@ function wireOpsDashboard(): void {
     }
   });
 
+  void refreshOpsDashboard();
   window.clearInterval(opsTimer);
   opsTimer = window.setInterval(() => { void refreshOpsDashboard(); }, 5000);
 }
 
-function visibleLibraryItems(): MediaItem[] {
+function visibleLibraryItems(sorted = true): MediaItem[] {
   // Now playing is a temporary focus, not an intersection with a possibly empty filter.
   if (nowPlayingOnly) return items.filter((item) => item.id === activeItem?.id);
   if (libraryCalendar?.error()) return [];
-  return sortItems(filterLibraryItems(filterPeople(favoritesOnly ? items.filter(isFavorite) : items), mediaFilters));
+  const filtered = filterLibraryItems(filterPeople(favoritesOnly ? items.filter(isFavorite) : items), mediaFilters);
+  return sorted ? sortItems(filtered) : filtered;
 }
 
 function mergeActivityUpdates(updates: MediaActivityUpdate[]): void {
@@ -427,10 +426,11 @@ function playingTile(id: string): HTMLElement | undefined {
   return [...grid.querySelectorAll<HTMLElement>('.tile[data-media-id]')].find((tile) => tile.dataset.mediaId === id);
 }
 
-/** Locate media without casting, opening a preview, or invoking the current delete mode. */
+/** Locate media without selecting it or changing what is on the display. */
 function jumpToPlayingMedia(): void {
   const id = activeItem?.id;
   if (!id) { toast('Nothing is playing on the TV.'); return; }
+  if (page !== 'library') navigate('library');
   const plan = planPlayingJump(id, Boolean(playingTile(id)), items.some((item) => item.id === id));
   if (plan === 'missing') { toast('Current media is not in the library yet. Refresh the library and try again.', { error: true }); return; }
   if (plan === 'focus-current') {
@@ -460,6 +460,7 @@ const remoteFraming = createRemoteFramingQueue({
 
 function syncRemoteFraming(): void {
   const state = remoteFraming.state();
+  nowPlaying?.update(activeItem, items, activeConfig, state);
   const available = Boolean(activeItem) && activeConfig.zoom !== undefined;
   const value = document.getElementById('remote-zoom-value');
   if (value) value.textContent = `${Math.round(state.zoom * 100)}%`;
@@ -516,7 +517,7 @@ function wireHandheldTransport(): void {
       void withBusy(button, action).finally(() => { if (!activeItem) button.disabled = true; });
     });
   };
-  for (const prefix of ['remote', 'activity']) {
+  for (const prefix of ['remote']) {
     wire(prefix + '-prev', () => skipPlayback(-1));
     wire(prefix + '-next', () => skipPlayback(1));
     wire(prefix + '-play', async () => {
@@ -544,7 +545,8 @@ function wireHandheldTransport(): void {
 }
 
 function syncHandheldTransport(p: Playback): void {
-  for (const prefix of ['remote', 'activity']) {
+  nowPlaying?.playback(p);
+  for (const prefix of ['remote']) {
     const play = document.getElementById(prefix + '-play')!;
     play.dataset.paused = String(p.paused);
     play.dataset.label = p.paused ? 'Play' : 'Pause';
@@ -573,15 +575,11 @@ function trackInteraction(ids: string[], kind: 'click' | 'selection'): void {
 }
 
 function syncActivityDock(): void {
-  const title = document.getElementById('activity-now-title');
   const name = activeItem?.originalFilename ?? activeItem?.caption ?? activeItem?.file ?? 'Nothing playing';
-  if (title) title.textContent = name;
+
   const remoteName = document.getElementById('remote-now-name');
   if (remoteName) remoteName.textContent = name;
-  for (const id of ['activity-playing', 'remote-now-playing']) {
-    const button = document.getElementById(id) as HTMLButtonElement | null;
-    if (button) button.disabled = !activeItem;
-  }
+  el<HTMLButtonElement>('remote-now-playing').disabled = !activeItem;
   const thumb = document.getElementById('remote-now-thumb') as HTMLImageElement | null;
   const placeholder = document.getElementById('remote-now-placeholder');
   const src = activeItem && (activeItem.kind === 'photo' || activeItem.poster) ? thumbUrl(activeItem) : null;
@@ -629,10 +627,11 @@ async function activateMedia(item: MediaItem, action: 'cast' | 'view'): Promise<
 
 function renderGrid(): void {
   grid.innerHTML = '';
-  const visibleItems = visibleLibraryItems();
+  // Filter edits only need counts and byte totals. Defer sorting and tile work until the gallery opens.
+  const visibleItems = visibleLibraryItems(page === 'library');
+  displayed = visibleItems;
   pruneSelectionToCurrentFilters(visibleItems);
   libraryCalendar?.sync(nowPlayingOnly ? 0 : visibleItems.length);
-  setSizeScale(items);
   renderSizeMatches(visibleItems, nowPlayingOnly);
   const update = document.getElementById('activity-update') as HTMLButtonElement | null;
   if (update) update.hidden = true;
@@ -641,19 +640,26 @@ function renderGrid(): void {
     more.hidden = visibleItems.length <= renderLimit;
     more.textContent = `Show more (${Math.min(renderLimit, visibleItems.length)} of ${visibleItems.length})`;
   }
-  updateActivityOverview(items);
   syncActivityDock();
   renderPeopleSummary(visibleItems);
-  renderDuplicates();
+  if (page === 'duplicates') renderDuplicates();
   renderMediaFilterSummary(visibleItems);
+  syncFindMedia({ activity: mediaFilters, visible: visibleItems, groups: matches, matchFilter, favoritesOnly, peopleFilter, nowPlayingOnly });
+  el('people-results').textContent = 'Show ' + filterTotals(visibleItems);
+  if (page !== 'library') {
+    if (page === 'favorites') syncFavoritesUi();
+    return;
+  }
+  const person = matchFilter ? matches.get(matchFilter)?.face.label || '1 person' : labelFilter;
+  syncGallery(visibleItems, mediaFilters, resultsMode || nowPlayingOnly, favoritesOnly, peopleFilter, person, nowPlayingOnly);
   if (!visibleItems.length) {
     // Distinguish "nothing uploaded yet" from "your filter hid everything" — otherwise a
     // too-narrow people filter just looks like an empty library.
     const empty = document.createElement('div');
     empty.id = 'grid-empty';
     empty.textContent = nowPlayingOnly ? 'Nothing is playing on TV.' : items.length
-      ? 'No media matches the current filters. Adjust them or use Reset filters above.'
-      : 'No photos or videos yet — drag some in, or use Upload (browse) above to add your first.';
+      ? 'No matches. Open Filters to adjust or reset your search.'
+      : 'No media yet. Tap + to add photos or videos.';
     grid.appendChild(empty);
     renderBulkToolbar();
     return;
@@ -664,14 +670,14 @@ function renderGrid(): void {
     const excluded = item.enabled === false;
     const selected = selectedMediaIds.has(item.id);
     const playing = activeItem?.id === item.id;
-    tile.className = `tile ${mode}${excluded ? ' excluded' : ''}${selected ? ' selected' : ''}${playing ? ' playing' : ''}`;
+    tile.className = `tile${excluded ? ' excluded' : ''}${selected ? ' selected' : ''}${playing ? ' playing' : ''}`;
     tile.dataset.mediaId = item.id;
     tile.tabIndex = 0;
     // Native actions own their semantics; the focusable group provides shortcuts.
     tile.setAttribute('role', 'group');
     tile.setAttribute(
       'aria-label',
-      `${item.originalFilename ?? item.file}${selected ? ' (selected)' : ''} — Enter to ${MODE_VERBS[mode]}, Space to select`,
+      `${item.originalFilename ?? item.file}${selected ? ' (selected)' : ''} — Enter to ${selectionMode || resultsMode ? 'select' : 'preview'}, Space to select`,
     );
     tile.title = `${item.originalFilename ?? item.file} · ${formatBytes(item.sizeBytes)} · ${itemUploader(item)}`;
     // Videos only have an image thumb once a poster exists; otherwise show a placeholder.
@@ -679,7 +685,7 @@ function renderGrid(): void {
     const dur = item.kind === 'video' && item.durationSec
       ? `<span class="badge dur">${fmtDuration(item.durationSec)}</span>` : '';
     tile.innerHTML = '<div class="tile-visual">' +
-      (hasImageThumb ? `<img loading="lazy" src="${thumbUrl(item)}" alt="" />` : '<div class="ph">🎞️</div>') +
+      (hasImageThumb ? `<img loading="lazy" src="${escapeHtml(thumbUrl(item))}" alt="" />` : '<div class="ph">🎞️</div>') +
       (item.kind === 'video'
         ? `<span class="badge">▶ video${item.upscaleTarget ? ` · ✨ ${item.upscaleTarget.toUpperCase()}` : ''}</span>`
         : '') +
@@ -689,23 +695,17 @@ function renderGrid(): void {
       ((item.rotation || item.flipHorizontal || item.flipVertical)
         ? `<span class="badge badge-transform">${item.rotation ?? 0}°${item.flipHorizontal ? ' ↔' : ''}${item.flipVertical ? ' ↕' : ''}</span>` : '') +
       dur +
-      `<button class="select-control" type="button" aria-pressed="${selected}" aria-label="${selected ? 'Deselect' : 'Select'} ${escapeHtml(item.file)}">${selected ? '✓' : ''}</button>` +
-      `<button type="button" class="incl" aria-pressed="${!excluded}" ${(pendingFavorites.has(item.id) || savingFavorites) ? 'disabled' : ''} title="${excluded ? 'Save to Favorites' : 'Saved to Favorites — tap to remove'}" aria-label="${excluded ? 'Save to Favorites' : 'Remove from Favorites'}">${excluded ? '☆' : '★'}</button></div>` +
+      `<button class="select-control" type="button" aria-pressed="${selected}" aria-label="${selected ? 'Deselect' : 'Select'} ${escapeHtml(item.file)}">${selected ? icon('check', 16) : ''}</button>` +
+      `<button type="button" class="incl" aria-pressed="${!excluded}" ${(pendingFavorites.has(item.id) || savingFavorites) ? 'disabled' : ''} title="${excluded ? 'Save to Favorites' : 'Saved to Favorites — tap to remove'}" aria-label="${excluded ? 'Save to Favorites' : 'Remove from Favorites'}">${icon('star', 18, !excluded)}</button></div>` +
       `<div class="tile-info"><strong class="tile-name" title="${escapeHtml(item.originalFilename ?? item.file)}">${escapeHtml(item.originalFilename ?? item.file)}</strong>` +
       `<span class="tile-size">${formatBytes(item.sizeBytes)}</span>` +
       `<span class="tile-on-tv" ${playing ? '' : 'hidden'}>On TV</span>` +
       `<div class="tile-activity" data-activity-counts>${activityBadges(item)}</div>` +
       '<div class="tile-actions"><button type="button" class="play-now">Play on TV</button><button type="button" class="preview-now">Preview</button></div></div>';
     tile.addEventListener('click', (event) => {
-      if (selectionMode) { toggleSelection(item.id); return; }
-      // Only the picture carries the mode's action (cast, open or delete). A tap on the name,
-      // counts or the gaps around the buttons below used to cast to the TV by accident.
-      if (!(event.target as Element | null)?.closest('.tile-visual')) return;
-      void onTileClick(item);
+      if (selectionMode || resultsMode) { toggleSelection(item.id); return; }
+      if ((event.target as Element | null)?.closest('.tile-visual')) onTileClick(item);
     });
-    // Keyboard parity with pointer input: Enter performs the current mode's action
-    // (cast/view/delete), Space selects. Previously both only selected, so a keyboard
-    // user could never actually cast or delete anything.
     tile.addEventListener('keydown', (event) => {
       if (event.target !== tile) return; // nested controls own their keyboard activation
       if (event.key === ' ') {
@@ -713,7 +713,7 @@ function renderGrid(): void {
         toggleSelection(item.id);
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        if (selectionMode) toggleSelection(item.id);
+        if (selectionMode || resultsMode) toggleSelection(item.id);
         else void onTileClick(item);
       }
     });
@@ -721,26 +721,9 @@ function renderGrid(): void {
       e.stopPropagation();
       toggleSelection(item.id);
     });
-    tile.querySelector('.incl')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (pendingFavorites.has(item.id) || savingFavorites) return;
-      const enabled = !isFavorite(items.find((candidate) => candidate.id === item.id) ?? item);
-      pendingFavorites.add(item.id);
-      renderBulkToolbar();
-      (e.currentTarget as HTMLButtonElement).disabled = true;
-      try {
-        // Explicit assignment is idempotent; a repeated network request cannot toggle twice.
-        await setItemsEnabled([item.id], enabled);
-        const current = items.find((candidate) => candidate.id === item.id);
-        if (current) current.enabled = enabled;
-        toast(enabled ? 'Saved to Favorites.' : 'Removed from Favorites.');
-      } catch (err) {
-        toast(`Could not update Favorites: ${(err as Error).message}`, { error: true });
-      } finally {
-        pendingFavorites.delete(item.id);
-        syncFavoriteCards();
-        if (favoritesOnly && !enabled && !nowPlayingOnly) renderGrid();
-      }
+    tile.querySelector('.incl')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void toggleFavorite(item);
     });
     for (const [selector, action] of [['.play-now', 'cast'], ['.preview-now', 'view']] as const) {
       tile.querySelector(selector)?.addEventListener('click', (event) => {
@@ -772,7 +755,7 @@ function toggleSelection(id: string): void {
     const selected = selectedMediaIds.has(tile.dataset.mediaId!);
     tile.classList.toggle('selected', selected);
     const button = tile.querySelector<HTMLButtonElement>('.select-control');
-    if (button) { button.textContent = selected ? '✓' : ''; button.setAttribute('aria-pressed', String(selected)); button.setAttribute('aria-label', `${selected ? 'Deselect' : 'Select'} media`); }
+    if (button) { button.innerHTML = selected ? icon('check', 16) : ''; button.setAttribute('aria-pressed', String(selected)); button.setAttribute('aria-label', `${selected ? 'Deselect' : 'Select'} media`); }
   });
   renderBulkToolbar();
 }
@@ -780,15 +763,25 @@ function toggleSelection(id: string): void {
 function renderBulkToolbar(): void {
   syncFavoritesUi();
   syncTransformToolbar();
-  hint.textContent = selectionMode ? 'Tap cards to select them. Clear the selection to return to ' + mode + ' mode.' : HINTS[mode];
   if (!bulkToolbar || !selectionCount) return;
-  const overLimit = selectedMediaIds.size > BULK_ID_BATCH_SIZE;
-  selectionCount.textContent = numbers.format(selectedMediaIds.size) + ' selected'
-    + (overLimit ? ' · Play up to ' + BULK_ID_BATCH_SIZE + ' at once or use Favorites.' : '');
-  bulkToolbar.classList.toggle('active', selectionMode);
+  const count = selectedMediaIds.size;
+  const allSaved = count > 0 && !displayed.some(item => selectedMediaIds.has(item.id) && !isFavorite(item));
+  selectionCount.textContent = numbers.format(count) + ' selected';
+  el('clear-selection').hidden = !selectionMode;
+  el('gallery-sort-wrap').hidden = selectionMode;
+  el('bulk-favorite').hidden = allSaved;
+  el('bulk-unfavorite').hidden = !allSaved;
+  el('select-visible').textContent = count && count === displayed.length ? 'Deselect all' : 'Select all ' + numbers.format(displayed.length);
+  el<HTMLButtonElement>('select-visible').disabled = !displayed.length;
+  const play = el<HTMLButtonElement>('play-results');
+  play.hidden = !resultsMode || selectionMode || !displayed.length || nowPlayingOnly;
+  play.disabled = applyingSelection;
+  play.textContent = 'Play ' + numbers.format(displayed.length) + (displayed.length === 1 ? ' match' : ' matches');
+  bulkToolbar.classList.toggle('active', count > 0);
+  document.body.classList.toggle('has-selection', count > 0);
+  document.body.classList.toggle('has-results', !play.hidden);
   bulkToolbar.querySelectorAll<HTMLButtonElement>('[data-requires-selection]').forEach((button) => {
-    button.disabled = savingFavorites || pendingFavorites.size > 0 || selectedMediaIds.size === 0
-      || (button.id === 'bulk-play' && overLimit);
+    button.disabled = savingFavorites || pendingFavorites.size > 0 || !count || applyingSelection;
   });
 }
 
@@ -869,6 +862,7 @@ function syncPeopleLabels(): void {
     if (peopleFilterSelect) peopleFilterSelect.value = peopleFilter;
     syncPeopleLabels();
     applyFilterChange();
+    if (page === 'people') showResults();
   });
   if (!labelFilterSelect) return;
   const labels = [...new Set(items.flatMap((item) => item.faces?.map((face) => face.label).filter((label): label is string => Boolean(label)) ?? []))].sort();
@@ -915,6 +909,8 @@ function wirePeopleFilters(): void {
 }
 
 function syncMediaFilterOptions(): void {
+  setSizeScale(items);
+  updateActivityOverview(items);
   syncDynamicSelect(mediaUploaderFilter, 'All uploaders', [...new Set(items.map(itemUploader))].sort(), mediaFilters.uploader);
   syncDynamicSelect(mediaStorageFilter, 'All storage', [...new Set(items.map(itemStorage))].sort(), mediaFilters.storage);
 }
@@ -943,9 +939,78 @@ function syncMediaFilterControls(): void {
   if (mediaStorageFilter) mediaStorageFilter.value = mediaFilters.storage;
 }
 
+function filterKey(): string {
+  return JSON.stringify([mediaFilters, favoritesOnly, peopleFilter, labelFilter, matchFilter]);
+}
+
+function navigate(next: Page): void {
+  if (page !== next) {
+    previousPage = page;
+    page = next;
+    selectedMediaIds.clear();
+    selectionMode = false;
+    document.body.classList.remove('has-selection', 'has-results');
+    if (page !== 'trash') selectedTrashIds.clear();
+    if (page === 'filters') {
+      nowPlayingOnly = false;
+      filtersAtOpen = filterKey();
+    }
+    if (page === 'library' && previousPage !== 'filters' && previousPage !== 'people' && !resultsMode) nowPlayingOnly = false;
+  }
+  controlsController?.setOpen(false);
+  showPage(page);
+  if (page === 'remote') nowPlaying?.showRemote();
+  if (page === 'trash') renderTrash();
+  if (page === 'library' || page === 'filters' || page === 'people' || page === 'duplicates') renderGrid();
+  if (page === 'favorites') syncFavoritesUi(true);
+}
+
 function showResults(): void {
-  grid.focus({ preventScroll: true });
-  grid.scrollIntoView({ block: 'start' });
+  resultsMode = true;
+  navigate('library');
+}
+
+function resetLibrary(): void {
+  resultsMode = false;
+  el('media-filter-reset').click();
+  navigate('library');
+}
+
+function connectWorkspace(): void {
+  const back = () => navigate(previousPage === 'filters' && page === 'trash' ? 'filters' : 'more');
+  wireWorkspace(navigate, back, kind => {
+    favoritesOnly = kind === 'favorites';
+    mediaFilters.kind = favoritesOnly ? 'all' : kind as MediaKindFilter;
+    if (mediaKindFilter) mediaKindFilter.value = mediaFilters.kind;
+    applyFilterChange();
+  });
+  el('gallery-back').onclick = resetLibrary;
+  el('people-results').onclick = showResults;
+  wireFindMedia({
+    close: () => {
+      if (filterKey() !== filtersAtOpen) resultsMode = true;
+      navigate(previousPage === 'trash' ? 'library' : previousPage);
+    },
+    people: () => navigate('people'),
+    face: id => {
+      matchFilter = id;
+      labelFilter = '';
+      peopleFilter = id ? 'similar-faces' : 'all';
+      if (peopleFilterSelect) peopleFilterSelect.value = peopleFilter;
+      syncPeopleLabels();
+      applyFilterChange();
+    },
+    favorites: on => { favoritesOnly = on; applyFilterChange(); },
+  });
+  nowPlaying = wireNowPlaying({
+    find: () => navigate('filters'), library: () => navigate('library'), remote: () => navigate('remote'),
+    controls: () => { controlsController?.setExpanded(false); controlsController?.setOpen(true); controlsClose?.focus(); },
+    sync: syncPlayback, zoom: zoom => remoteFraming.setZoom(zoom), favorite: toggleFavorite, locate: jumpToPlayingMedia,
+    rotate: async item => {
+      await patchMediaTransforms([item.id], { rotation: (((item.rotation ?? 0) + 90) % 360) as MediaItem['rotation'] });
+      await refresh();
+    },
+  });
 }
 
 function wireMediaFilters(): void {
@@ -963,14 +1028,12 @@ function wireMediaFilters(): void {
     trashDates = { dateField: mediaFilters.dateField, startDate: mediaFilters.startDate, endDate: mediaFilters.endDate };
     trashCalendar.set(trashDates);
     resetTrashResults();
-    const trashPanel = document.getElementById('trash-panel') as HTMLDetailsElement | null;
-    if (trashPanel) trashPanel.open = true;
-    trashPanel?.scrollIntoView({ block: 'start' });
+    navigate('trash');
   });
   document.getElementById('media-results')?.addEventListener('click', showResults);
   document.getElementById('return-to-library')?.addEventListener('click', () => {
     applyFilterChange();
-    showResults();
+    navigate('library');
   });
   mediaKindFilter?.addEventListener('change', () => {
     mediaFilters.kind = (mediaKindFilter.value || 'all') as MediaKindFilter;
@@ -1034,7 +1097,7 @@ function ensurePhonePreview(): { root: HTMLElement; video: HTMLVideoElement; sta
       <strong>Phone audio</strong>
       <video playsinline controls></video>
       <div class="preview-copy" data-preview-status></div>`;
-    hint.insertAdjacentElement('afterend', root);
+    el('control-sheet-header').insertAdjacentElement('afterend', root);
   }
   const video = root.querySelector('video') as HTMLVideoElement;
   const status = root.querySelector('[data-preview-status]') as HTMLElement;
@@ -1103,6 +1166,7 @@ async function pollPreviewPlayback(): Promise<void> {
     return;
   }
   const playback = await getPlayback().catch(() => null);
+  if (playback) nowPlaying?.playback(playback);
   if (playback?.kind === 'video' && playback.itemId === activeItem.id && playback.display?.itemId === activeItem.id) {
     lastVideoPlayback = playback;
   }
@@ -1144,7 +1208,7 @@ function wirePlaybackPreviewSocket(): void {
             if (patch) { item.faces = patch.faces; item.faceScanVersion = patch.faceScanVersion; }
           }
           syncPeopleLabels();
-          if (peopleFilter !== 'all' || [...grid.querySelectorAll<HTMLElement>('.tile')].some(tile => patches.has(tile.dataset.mediaId!))) renderGrid();
+          if (page === 'filters' || peopleFilter !== 'all' || [...grid.querySelectorAll<HTMLElement>('.tile')].some(tile => patches.has(tile.dataset.mediaId!))) renderGrid();
           else renderPeopleSummary(visibleLibraryItems());
           if (activeItem && patches.has(activeItem.id)) {
             activeItem = items.find(item => item.id === activeItem?.id) ?? activeItem;
@@ -1164,7 +1228,10 @@ function wirePlaybackPreviewSocket(): void {
           syncMediaFilterOptions();
           renderGrid();
           renderFacesPanel();
+        } else if (msg.type === 'queue') {
+          nowPlaying?.refreshQueue();
         } else if (msg.type === 'show') {
+          nowPlaying?.refreshQueue();
           const nextActiveItem = msg.items.find((item) => item.kind === 'video') ?? msg.items[0];
           if (nextActiveItem?.id !== activeItem?.id) lastVideoPlayback = null;
           activeItem = nextActiveItem;
@@ -1873,25 +1940,30 @@ async function syncPlayback(): Promise<void> {
   await syncFacesPreview(p);
 }
 
-async function onTileClick(item: MediaItem): Promise<void> {
-  if (selectionMode) {
-    toggleSelection(item.id);
-    return;
-  }
-  if (mode === 'cast') {
-    await activateMedia(item, 'cast');
-  } else if (mode === 'view') {
-    await activateMedia(item, 'view');
-  } else if (mode === 'delete') {
-    if (await confirmToast('Move this item to Trash? It can be restored for 30 days.', { confirmLabel: 'Move to Trash', danger: true })) {
-      try {
-        await deleteItem(item.id);
-        await refresh();
-        toast('Moved to Trash.');
-      } catch (err) {
-        toast(`Delete failed: ${(err as Error).message}`, { error: true });
-      }
-    }
+function onTileClick(item: MediaItem): void {
+  previewMedia(item, action => {
+    if (action === 'select') toggleSelection(item.id);
+    else void activateMedia(item, action);
+  });
+}
+
+async function toggleFavorite(item: MediaItem): Promise<void> {
+  if (pendingFavorites.has(item.id) || savingFavorites) return;
+  const enabled = !isFavorite(items.find(candidate => candidate.id === item.id) ?? item);
+  pendingFavorites.add(item.id);
+  syncFavoriteCards();
+  try {
+    await setItemsEnabled([item.id], enabled);
+    const current = items.find(candidate => candidate.id === item.id);
+    if (current) current.enabled = enabled;
+    if (activeItem?.id === item.id) activeItem.enabled = enabled;
+    toast(enabled ? 'Saved to Favorites.' : 'Removed from Favorites.');
+  } catch (err) {
+    toast('Could not update Favorites. ' + (err as Error).message, { error: true });
+  } finally {
+    pendingFavorites.delete(item.id);
+    syncFavoriteCards();
+    if (favoritesOnly && !enabled && !nowPlayingOnly) renderGrid();
   }
 }
 
@@ -1906,12 +1978,7 @@ function syncTransformToolbar(): void {
 
 async function applyMediaTransform(action: 'left' | 'right' | 'horizontal' | 'vertical'): Promise<void> {
   const current = await fetchCurrent();
-  const targetIds = selectionMode
-    ? [...selectedMediaIds]
-    : items.filter((item) => current.current.includes(item.file)).map((item) => item.id);
-  if (!targetIds.length) return;
-  const targets = targetIds.map((id) => items.find((item) => item.id === id)).filter((item): item is MediaItem => Boolean(item));
-  // Batch equal resulting values together; mixed selections may need separate patches.
+  const targets = items.filter(item => selectionMode ? selectedMediaIds.has(item.id) : current.current.includes(item.file));
   for (const item of targets) {
     const rotation = item.rotation ?? 0;
     const transform = action === 'left' ? { rotation: ((rotation + 270) % 360) as MediaItem['rotation'] }
@@ -1990,7 +2057,7 @@ function syncFavoriteCards(): void {
     tile.classList.toggle('excluded', !saved);
     const button = tile.querySelector<HTMLButtonElement>('.incl');
     if (button) {
-      button.textContent = saved ? '★' : '☆';
+      button.innerHTML = icon('star', 18, saved);
       button.setAttribute('aria-pressed', String(saved));
       button.setAttribute('aria-label', saved ? 'Remove from Favorites' : 'Save to Favorites');
       button.title = saved ? 'Saved to Favorites — tap to remove' : 'Save to Favorites';
@@ -2033,17 +2100,7 @@ function syncFavoritesUi(syncConfig = false): void {
     : !ready ? 'No starred ' + kind + ' ready. Try another media type.'
     : numbers.format(ready) + ' ' + kind + ' ready · ' + (favoritesDraft ? 'Choose how to play' :
       activeConfig.playbackOrder === 'shuffle' ? 'Shuffle saved' : 'In order saved');
-  const bar = document.getElementById('favorites-save-bar');
-  if (bar) bar.hidden = selectedMediaIds.size === 0;
-  document.body.classList.toggle('favorites-selecting', selectedMediaIds.size > 0);
-  const count = document.getElementById('favorites-selected-count');
-  if (count) count.textContent = numbers.format(selectedMediaIds.size) + ' selected';
-  for (const id of ['favorites-save', 'bulk-favorite', 'bulk-unfavorite']) {
-    const button = document.getElementById(id) as HTMLButtonElement | null;
-    if (button) button.disabled = savingFavorites || pendingFavorites.size > 0 || selectedMediaIds.size === 0;
-  }
-  const save = document.getElementById('favorites-save');
-  if (save) save.textContent = savingFavorites ? 'Saving…' : '★ Save favorites';
+  nowPlaying?.update(activeItem, items, activeConfig, remoteFraming.state());
 }
 
 async function saveSelectedFavorites(enabled: boolean): Promise<void> {
@@ -2056,6 +2113,7 @@ async function saveSelectedFavorites(enabled: boolean): Promise<void> {
     await setItemsEnabled(changed, enabled);
     const saved = new Set(changed);
     for (const item of items) if (saved.has(item.id)) item.enabled = enabled;
+    if (activeItem && saved.has(activeItem.id)) activeItem.enabled = enabled;
     // Only clear the saved selection; media newly selected during the request is retained.
     for (const id of ids) selectedMediaIds.delete(id);
     selectionMode = selectedMediaIds.size > 0;
@@ -2073,14 +2131,14 @@ async function saveSelectedFavorites(enabled: boolean): Promise<void> {
 
 function wireFavorites(): void {
   document.getElementById('favorites-filter')?.addEventListener('click', () => {
-    favoritesOnly = !favoritesOnly; applyFilterChange();
+    favoritesOnly = !favoritesOnly;
+    applyFilterChange();
+    showResults();
   });
-  document.getElementById('favorites-select')?.addEventListener('click', () => {
-    document.getElementById('media-select')?.click();
-    if (selectionMode) bulkToolbar?.scrollIntoView({ block: 'start' });
-  });
-  document.getElementById('favorites-save')?.addEventListener('click', () => void saveSelectedFavorites(true));
-  document.getElementById('favorites-clear')?.addEventListener('click', () => document.getElementById('clear-selection')?.click());
+  el('favorites-select').onclick = () => {
+    navigate('library');
+    if (!selectionMode) el('media-select').click();
+  };
   for (const id of ['favorites-media', 'favorites-sort']) {
     document.getElementById(id)?.addEventListener('change', () => { favoritesDraft = true; syncFavoritesUi(); });
   }
@@ -2097,6 +2155,7 @@ function wireFavorites(): void {
         syncFavoritesUi(true);
         toast(`${result.count} favorites sent to the frame · ${order === 'shuffle' ? 'Shuffle' : 'In order'}.`);
         await syncPlayback();
+        navigate('remote');
       } catch (error) {
         toast(`Could not start favorites: ${(error as Error).message}`, { error: true });
       } finally { startingFavorites = false; syncFavoritesUi(); }
@@ -2105,9 +2164,13 @@ function wireFavorites(): void {
 }
 
 function wireBulkActions(): void {
-  const visibleIds = () => visibleLibraryItems().map((item) => item.id);
+  const visibleIds = () => displayed.map(item => item.id);
   document.getElementById('select-visible')?.addEventListener('click', () => {
     const ids = visibleIds();
+    if (ids.length && ids.length === selectedMediaIds.size && ids.every(id => selectedMediaIds.has(id))) {
+      el('clear-selection').click();
+      return;
+    }
     const newlySelected = ids.filter((id) => !selectedMediaIds.has(id));
     selectedMediaIds.clear();
     for (const id of ids) selectedMediaIds.add(id);
@@ -2118,16 +2181,17 @@ function wireBulkActions(): void {
   document.getElementById('clear-selection')?.addEventListener('click', () => {
     selectedMediaIds.clear(); selectionMode = false; renderGrid();
   });
-  const run = async (action: () => Promise<void>, clearIds?: string[]): Promise<boolean> => {
+  const run = async (action: () => Promise<void>) => {
+    if (applyingSelection) return;
+    applyingSelection = true;
+    renderBulkToolbar();
     try {
       await action();
-      if (clearIds) for (const id of clearIds) selectedMediaIds.delete(id);
-      await refresh();
-      return true;
     } catch (error) {
-      if (clearIds) await refresh().catch(() => {});
       toast((error as Error).message, { error: true });
-      return false;
+    } finally {
+      applyingSelection = false;
+      if (page === 'library') renderGrid();
     }
   };
   document.getElementById('bulk-delete')?.addEventListener('click', async () => {
@@ -2136,26 +2200,42 @@ function wireBulkActions(): void {
     const dateScope = mediaFilters.startDate || mediaFilters.endDate
       ? ` ${mediaFilters.dateField === 'created' ? 'Created' : 'Uploaded'} date range: ${mediaFilters.startDate || 'any'} to ${mediaFilters.endDate || 'any'}.`
       : '';
-    const ok = await confirmToast(`Move ${ids.length} selected item(s) to Trash?${dateScope} They can be restored for 30 days.`, {
-      confirmLabel: `Trash ${ids.length}`,
-      danger: true,
-    });
+    const selected = displayed.filter(item => selectedMediaIds.has(item.id));
+    if (selected.length !== ids.length) { renderGrid(); return; }
+    const ok = await reviewSelection(selected, dateScope, trashRetentionDays);
     if (!ok) return;
     if (ids.length !== selectedMediaIds.size || !ids.every(id => selectedMediaIds.has(id))) {
       toast('Your selection changed. Review the items again.', { error: true });
       return;
     }
-    if (await run(() => deleteItems(ids), ids)) {
-      toast(`Moved ${ids.length} item${ids.length === 1 ? '' : 's'} to Trash.`);
-    }
+    await run(async () => {
+      try {
+        await deleteItems(ids);
+        ids.forEach(id => selectedMediaIds.delete(id));
+        toast('Moved ' + numbers.format(ids.length) + ' to Trash.');
+      } finally {
+        await refresh();
+      }
+    });
   });
   document.getElementById('bulk-favorite')?.addEventListener('click', () => void saveSelectedFavorites(true));
   document.getElementById('bulk-unfavorite')?.addEventListener('click', () => void saveSelectedFavorites(false));
-  document.getElementById('bulk-play')?.addEventListener('click', () => void run(async () => {
+  el('bulk-queue').onclick = () => void run(async () => {
     const ids = [...selectedMediaIds];
-    if (!ids.length || ids.length > BULK_ID_BATCH_SIZE) return;
-    if (!await castControl({ type: 'playSequence', ids })) await playSequence(ids);
-  }));
+    if (!ids.length) return;
+    const added = await addToQueue(ids);
+    ids.forEach(id => selectedMediaIds.delete(id));
+    selectionMode = selectedMediaIds.size > 0;
+    toast(added ? numbers.format(added) + ' added to the queue.' : 'Already in the queue.');
+  });
+  const play = async (ids: string[]) => {
+    if (!ids.length) return;
+    if (ids.length > BULK_ID_BATCH_SIZE || !await castControl({ type: 'playSequence', ids })) await playQueue(ids);
+    navigate('remote');
+    await syncPlayback();
+  };
+  el('bulk-play').onclick = () => void run(() => play([...selectedMediaIds]));
+  el('play-results').onclick = () => void run(() => play(visibleIds()));
 }
 
 function matchingTrash(): MediaItem[] {
@@ -2193,7 +2273,6 @@ function renderTrash(): void {
     tile.className = `tile trash${selected ? ' selected' : ''}`;
     tile.tabIndex = 0;
     tile.setAttribute('role', 'group');
-    tile.setAttribute('aria-pressed', String(selected));
     tile.setAttribute('aria-label', `${selected ? 'Deselect' : 'Select'} trashed ${item.originalFilename ?? item.file}`);
     tile.title = `${item.originalFilename ?? item.file} · ${formatBytes(item.sizeBytes)} · ${itemUploader(item)}`;
     const hasImageThumb = item.kind === 'photo' || !!item.poster;
@@ -2312,30 +2391,13 @@ function updatePlaybackLabels(): void {
   }
 }
 
-function setMode(next: Mode): void {
-  mode = next;
-  hint.textContent = HINTS[next];
-  document.querySelectorAll<HTMLButtonElement>('.modes button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.mode === next);
-    b.setAttribute('aria-pressed', String(b.dataset.mode === next));
-  });
-  renderGrid();
-}
-
 function wireControlSheet(): void {
   controlsController = wireControlSheetController({
-    toggle: controlsToggle,
     close: controlsClose,
     sheet: controlsSheet,
     backdrop: controlsBackdrop,
     body: document.body,
     document,
-  });
-}
-
-function wireModes(): void {
-  document.querySelectorAll<HTMLButtonElement>('.modes button').forEach((btn) => {
-    btn.addEventListener('click', () => setMode(btn.dataset.mode as Mode));
   });
 }
 
@@ -2459,7 +2521,6 @@ async function start(): Promise<void> {
     started = true;
     wireCast();
     wireOpsDashboard();
-    wireModes();
     wireUpload();
     wireLiveCast();
     wirePlayback();
@@ -2471,6 +2532,7 @@ async function start(): Promise<void> {
     wireRemoteFraming();
     wirePeopleFilters();
     wireMediaFilters();
+    connectWorkspace();
     wireActivityFilters({
       counts: (filters) => {
         for (const key of ACTIVITY_RANGES.flat()) delete mediaFilters[key];
@@ -2488,24 +2550,25 @@ async function start(): Promise<void> {
     document.getElementById('media-load-more')?.addEventListener('click', () => {
       renderLimit += 60; renderGrid();
     });
-    document.getElementById('media-quick-dock')?.classList.remove('hidden');
-    // Reserve the actual toolbar heights when text wraps, the phone rotates or a selection appears.
-    const header = document.querySelector('header')!;
-    const dock = document.getElementById('quick-controls')!;
-    const measure = new ResizeObserver(() => {
-      const style = document.documentElement.style;
-      style.setProperty('--header-space', (getComputedStyle(header).position === 'sticky' ? header.offsetHeight + 10 : 8) + 'px');
-      if (dock.offsetHeight) style.setProperty('--dock-space', (dock.offsetHeight + 20) + 'px');
-    });
-    measure.observe(header);
-    measure.observe(dock);
     wireMediaTransforms();
     wireBulkActions();
     wireFavorites();
     wireTrashActions();
-    setMode('cast');
   }
-  await refresh();
+  const message = el('start-message');
+  const retry = el('retry-start');
+  retry.hidden = true;
+  message.querySelector('p')!.textContent = 'Connecting to your frame…';
+  try {
+    await refresh();
+    message.hidden = true;
+    navigate('remote');
+  } catch (error) {
+    message.querySelector('p')!.textContent = 'Could not load your frame. Check your connection and try again.';
+    retry.hidden = false;
+    retry.onclick = () => void init();
+    console.error(error);
+  }
 }
 
 function showLogin(auth: AuthState): void {
@@ -2551,7 +2614,15 @@ function wireLogout(show: boolean): void {
 }
 
 async function init(): Promise<void> {
-  const auth = await me().catch((): AuthState => ({ required: false, authed: true }));
+  const auth = await me().catch(() => undefined);
+  if (!auth) {
+    const message = el('start-message');
+    message.querySelector('p')!.textContent = 'Could not connect to your frame.';
+    const retry = el('retry-start');
+    retry.hidden = false;
+    retry.onclick = () => location.reload();
+    return;
+  }
   if (auth.required && !auth.authed) {
     showLogin(auth);
     return;

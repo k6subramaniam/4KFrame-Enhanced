@@ -21,7 +21,7 @@ import {
 } from '@4kframe/shared';
 import { getConfig, listItems, removeItems } from './store.js';
 import { deleteAssetsForItems } from './media/assets.js';
-import { getCurrent, progress, refresh } from './slideshow.js';
+import { getCurrent, getQueueState, progress, refresh } from './slideshow.js';
 import { hub } from './hub.js';
 
 export const DEFAULT_SWEEP_INTERVAL_MS = 60 * 60 * 1000; // hourly; retention is day-granular
@@ -58,9 +58,9 @@ export async function sweepExpiredGooglePhotos(now: number = Date.now()): Promis
   const removed = await removeItems([...expiredIds]);
   const failures = await deleteAssetsForItems(removed);
 
-  // `refresh()` reschedules but won't notice that `current` now points at deleted files,
-  // so advance explicitly rather than leaving displays on a 404 until the next tick.
-  if (showingExpired) progress();
+  // Advance an expired display pair. A finite queue needs reconciliation instead:
+  // progress alone stops at the final entry and would leave the deleted item on screen.
+  if (showingExpired && !getQueueState().active) progress();
   else refresh();
 
   hub.emitEvent({ type: 'library', items: listItems() });

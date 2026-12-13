@@ -111,3 +111,29 @@ test('held input stops at the zoom limit or when the remote closes and does not 
   hold.begin(() => false);
   assert.equal(hold.end(), false);
 });
+
+test('the slider keeps the last drag position and resets pan when returning to 1×', async () => {
+  let config = { zoom: 1.2, panX: 0.5, panY: -0.4 };
+  const writes: RemoteFramingState[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const queue = createRemoteFramingQueue({
+    read: () => config,
+    commit: async state => { writes.push(state); await gate; config = state; },
+    changed: () => {},
+    failed: error => { throw error; },
+  });
+  queue.setZoom(1.2);
+  assert.equal(writes.length, 0);
+  queue.setZoom(4);
+  queue.setZoom(1.4);
+  queue.setZoom(1);
+  assert.deepEqual(queue.state(), { zoom: 1, panX: 0, panY: 0 });
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, [
+    { zoom: 3, panX: 0.5, panY: -0.4 },
+    { zoom: 1, panX: 0, panY: 0 },
+  ]);
+  assert.equal(queue.pending(), false);
+});
