@@ -49,3 +49,9 @@ The route remains behind the existing admin authentication hook.
 through `/api/data`; older persisted configurations default to ordered/library.
 Stars continue to use `/api/items/enabled`. No asset migration, new dependency,
 new database or external analytics service is introduced.
+
+## Mobile controls
+
+The mini remote and the open remote share the same previous, play/pause, next and repeat actions. **Now playing** temporarily isolates the TV item. Use **Back to results** or change a library filter to resume browsing. Selections no longer matching the displayed results are cleared.
+
+Changing zoom or volume keeps your pending media and order choices until you start Favorites playback. Saving a selection skips items already in the requested state. **Play selected in sequence** accepts up to 500 items per queue. For larger collections, use Favorites playback.

@@ -31,9 +31,12 @@ export async function deleteAssets(item: MediaItem): Promise<void> {
 /** Delete assets for many items, collecting per-asset failures instead of throwing. */
 export async function deleteAssetsForItems(
   items: MediaItem[],
+  retained: MediaItem[] = [],
 ): Promise<{ id: string; asset: string; error: string }[]> {
   const failures: { id: string; asset: string; error: string }[] = [];
+  const shared = new Set(retained.flatMap(assetNames));
   await Promise.all(items.flatMap((item) => assetNames(item).map(async (asset) => {
+    if (shared.has(asset)) return;
     try {
       await fs.rm(path.join(MEDIA_DIR, asset), { force: true });
     } catch (error) {

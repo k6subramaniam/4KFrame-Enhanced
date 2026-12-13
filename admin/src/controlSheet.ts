@@ -60,7 +60,7 @@ function installNavigation(doc: Document | null, sheet: HTMLElement | null) {
     launcher.type = 'button';
     launcher.setAttribute('aria-controls', sheet.id);
     launcher.setAttribute('aria-expanded', 'false');
-    launcher.innerHTML = '<span><strong>Zoom & all controls</strong><small>Expand for zoom, pan, rotation, speed, audio and settings</small></span><span aria-hidden="true">↗</span>';
+    launcher.innerHTML = '<span><strong>Zoom & all controls</strong><small>Zoom, pan, rotation, speed and audio</small></span><span aria-hidden="true">↗</span>';
     library.before(launcher);
   }
   return { resize, shortcuts, launcher };

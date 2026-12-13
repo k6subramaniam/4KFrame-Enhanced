@@ -186,8 +186,9 @@ export async function trashItems(
   d.items = d.items.filter((item) => !wanted.has(item.id));
   d.order = d.order.filter((id) => !wanted.has(id));
   const expiresAt = trashedAt + Math.max(0, retentionMs);
+  const removedIds = new Set(removed.map(item => item.id));
+  d.trash = d.trash.filter(existing => !removedIds.has(existing.id));
   for (const item of removed) {
-    d.trash = d.trash.filter((existing) => existing.id !== item.id);
     d.trash.push({ ...item, trashedAt, trashExpiresAt: expiresAt });
   }
   await flush();
@@ -392,7 +393,9 @@ export async function recordMediaInteraction(ids: string[], kind: InteractionKin
 > {
   const d = db();
   const uniqueIds = [...new Set(ids)];
-  const targets = uniqueIds.map(getItem);
+  // Resolve a selection in one pass over the catalog, preserving request order.
+  const byId = uniqueIds.length > 1 ? new Map(d.items.map(item => [item.id, item])) : null;
+  const targets = byId ? uniqueIds.map(id => byId.get(id)) : uniqueIds.map(getItem);
   if (targets.some((item) => !item)) return { ok: false, error: 'missing' };
   const items = targets as MediaItem[];
   const fingerprint = JSON.stringify([kind, [...uniqueIds].sort()]);

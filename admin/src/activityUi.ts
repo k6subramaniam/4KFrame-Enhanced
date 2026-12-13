@@ -56,9 +56,17 @@ export function wireActivityFilters(callbacks: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   search?.addEventListener('input', () => {
     clearTimeout(timer);
-    timer = setTimeout(() => callbacks.search(search.value.trim()), 150);
+    timer = setTimeout(() => { timer = undefined; callbacks.search(search.value.trim()); }, 150);
   });
-  document.getElementById('media-filter-reset')?.addEventListener('click', () => clearTimeout(timer));
+  // A tap on Now playing or cleanup must see the text currently in the field.
+  search?.addEventListener('blur', () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      callbacks.search(search.value.trim());
+    }
+  });
+  document.getElementById('media-filter-reset')?.addEventListener('click', () => { clearTimeout(timer); timer = undefined; });
   document.getElementById('activity-now')?.addEventListener('click', callbacks.now);
   document.getElementById('activity-playing')?.addEventListener('click', callbacks.jumpToPlaying);
   document.getElementById('activity-update')?.addEventListener('click', callbacks.refresh);

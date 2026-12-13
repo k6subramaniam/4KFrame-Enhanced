@@ -38,23 +38,64 @@ export function itemStorage(item: MediaItem): string {
   return item.storageLocation ?? 'Frame storage';
 }
 
-export function itemDate(item: MediaItem, field: DateField): number {
+export type CalendarFilter = {
+  dateField: DateField | 'trashed';
+  startDate: string;
+  endDate: string;
+};
+
+export function itemDate(item: MediaItem, field: CalendarFilter['dateField']): number {
+  if (field === 'trashed') return item.trashedAt ?? NaN;
   return field === 'created'
     ? (item.originalCreatedAt ?? item.createdAt)
     : (item.uploadedAt ?? item.createdAt);
 }
 
-export function filterLibraryItems(source: MediaItem[], filters: MediaFilterState): MediaItem[] {
-  const start = filters.startDate ? new Date(`${filters.startDate}T00:00:00`).getTime() : Number.NEGATIVE_INFINITY;
-  const end = filters.endDate ? new Date(`${filters.endDate}T23:59:59.999`).getTime() : Number.POSITIVE_INFINITY;
+/** Convert calendar days in the admin device's time zone, including short and long DST days. */
+function localDay(input: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input) || input.startsWith('0000')) return null;
+  const date = new Date(input + 'T00:00:00');
+  return Number.isFinite(date.getTime()) && toLocalDateInput(date) === input ? date : null;
+}
 
+export function monthRange(month: string): Pick<CalendarFilter, 'startDate' | 'endDate'> | null {
+  const startDate = month + '-01';
+  const last = localDay(startDate);
+  if (!last) return null;
+  last.setMonth(last.getMonth() + 1, 0);
+  return { startDate, endDate: toLocalDateInput(last) };
+}
+
+export function calendarError({ startDate, endDate }: CalendarFilter): string {
+  if ((startDate && !localDay(startDate)) || (endDate && !localDay(endDate))) return 'Enter a valid date.';
+  if (startDate && endDate && startDate > endDate) return 'The end date must be on or after the start date.';
+  return '';
+}
+
+export function canReviewDates(filter: CalendarFilter): boolean {
+  return Boolean(filter.startDate && filter.endDate && !calendarError(filter));
+}
+
+export function dateMatcher(filter: CalendarFilter): (item: MediaItem) => boolean {
+  if (calendarError(filter)) return () => false;
+  if (!filter.startDate && !filter.endDate) return () => true;
+  const start = localDay(filter.startDate)?.getTime() ?? -Infinity;
+  const end = localDay(filter.endDate);
+  if (end) end.setDate(end.getDate() + 1);
+  const until = end?.getTime() ?? Infinity;
+  return (item) => {
+    const date = itemDate(item, filter.dateField);
+    return Number.isFinite(date) && date >= start && date < until;
+  };
+}
+
+export function filterLibraryItems(source: MediaItem[], filters: MediaFilterState): MediaItem[] {
+  const inRange = dateMatcher(filters);
   const query = filters.query?.trim().toLocaleLowerCase();
   return source.filter((item) => {
     if (!matchesActivity(item, filters)) return false;
     if (query && ![item.originalFilename, item.file, item.caption].some((text) => text?.toLocaleLowerCase().includes(query))) return false;
-    const date = itemDate(item, filters.dateField);
-    if (Number.isFinite(start) && date < start) return false;
-    if (Number.isFinite(end) && date > end) return false;
+    if (!inRange(item)) return false;
     if (filters.kind !== 'all' && item.kind !== filters.kind) return false;
     if (filters.uploader !== 'all' && itemUploader(item) !== filters.uploader) return false;
     if (filters.storage !== 'all' && itemStorage(item) !== filters.storage) return false;
@@ -101,7 +142,7 @@ export function datePresetRange(preset: DatePreset, now = new Date()): { startDa
 }
 
 function toLocalDateInput(date: Date): string {
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
