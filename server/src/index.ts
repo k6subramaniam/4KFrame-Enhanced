@@ -32,6 +32,7 @@ import { startRetentionSweep } from './retention.js';
 import { registerLiveCast } from './routes/liveCast.js';
 import { imageProcessingAvailable } from './media/images.js';
 import { videoProcessingAvailable } from './media/video.js';
+import { recoverInterruptedVideoJobs } from './media/transcode.js';
 import { checkpointFaceScanProgress, startFaceScanning } from './media/faceJob.js';
 import { loadOrCreateTls, type TlsMaterial } from './tls.js';
 import * as auth from './auth.js';
@@ -152,6 +153,7 @@ export async function buildApp(https?: TlsMaterial): Promise<FastifyInstance> {
 
 async function main(): Promise<void> {
   await initStore();
+  await recoverInterruptedVideoJobs();
 
   // Record the LAN address for the QR code / config payload.
   const cfg = getConfig();

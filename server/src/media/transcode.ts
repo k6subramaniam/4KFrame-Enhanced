@@ -8,10 +8,10 @@
 
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { buildFilename, type MediaItem, type VideoUpscaleTarget } from '@4kframe/shared';
+import { buildFilename, VIDEO_UPSCALE_TARGETS, type MediaItem, type VideoUpscaleTarget } from '@4kframe/shared';
 import { MEDIA_DIR } from '../env.js';
 import { run, videoProcessingAvailable } from './video.js';
-import { getItem, updateItem, listItems } from '../store.js';
+import { clearInterruptedUpscales, getItem, listItems, listTrashItems, updateItem } from '../store.js';
 import { hub } from '../hub.js';
 import { refresh } from '../slideshow.js';
 import {
@@ -108,6 +108,59 @@ function targetDimensions(
   };
 }
 
+function upscaleOutputName(id: string, target: VideoUpscaleTarget, dims: { width: number; height: number }): string {
+  return `upscaled-${target}.${buildFilename(id, dims.width, dims.height, 'mp4')}`;
+}
+
+/**
+ * Video jobs and their queue live only in memory, so a restart mid-job used to leave the
+ * video flagged as processing forever: left out of the slideshow and refusing a new upscale.
+ * Run once at startup, before anything queues new work:
+ *  - interrupted upscales are cleared (the target was never stored, so they can't be resumed)
+ *    and any half-written output file of theirs is removed; the video keeps its current file
+ *    and can be upscaled again;
+ *  - interrupted compatibility transcodes are queued again, since they always use one recipe.
+ */
+export async function recoverInterruptedVideoJobs(): Promise<{ upscales: string[]; transcodes: string[] }> {
+  const interrupted = await clearInterruptedUpscales();
+  if (interrupted.length) {
+    const referenced = new Set([...listItems(), ...listTrashItems()].flatMap((item) => [
+      item.file, item.preview, item.thumb, item.poster, item.upscaleSourceFile,
+    ].filter(Boolean) as string[]));
+    for (const item of interrupted) {
+      for (const name of partialUpscaleNames(item)) {
+        if (referenced.has(name)) continue;
+        await fs.rm(path.join(MEDIA_DIR, name), { force: true }).catch(() => undefined);
+      }
+    }
+    hub.emitEvent({ type: 'library', items: listItems() });
+    hub.emitEvent({
+      type: 'log',
+      level: 'warn',
+      message: `A restart interrupted ${interrupted.length} video upscale(s); those videos play as before and can be upscaled again.`,
+    });
+  }
+  const transcodes = listItems().filter((item) => item.kind === 'video' && item.transcoding);
+  for (const item of transcodes) enqueueTranscode(item);
+  return { upscales: interrupted.map((item) => item.id), transcodes: transcodes.map((item) => item.id) };
+}
+
+/** Every output name an interrupted upscale of this item could have been writing. */
+function partialUpscaleNames(item: MediaItem): string[] {
+  const sources = [
+    { width: item.upscaleSourceWidth ?? item.width, height: item.upscaleSourceHeight ?? item.height },
+    { width: item.width, height: item.height },
+  ];
+  const names = new Set<string>();
+  for (const target of VIDEO_UPSCALE_TARGETS) {
+    for (const source of sources) {
+      const dims = targetDimensions(source.width, source.height, target);
+      if (dims) names.add(upscaleOutputName(item.id, target, dims));
+    }
+  }
+  return [...names];
+}
+
 export interface UpscaleQueueResult {
   queued: boolean;
   error?: string;
@@ -173,7 +226,7 @@ async function upscaleOne(id: string, target: VideoUpscaleTarget): Promise<strin
     return 'source already meets target';
   }
 
-  const outName = `upscaled-${target}.${buildFilename(item.id, dims.width, dims.height, 'mp4')}`;
+  const outName = upscaleOutputName(item.id, target, dims);
   const outPath = path.join(MEDIA_DIR, outName);
   hub.emitEvent({
     type: 'log',

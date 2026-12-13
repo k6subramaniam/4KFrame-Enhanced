@@ -202,6 +202,21 @@ export async function setItemsEnabled(ids: string[], enabled: boolean): Promise<
   return updated;
 }
 
+/**
+ * Clear `upscaling` on every library and Trash record. Upscale jobs live in memory, so after a
+ * restart a set flag only means an upscale was interrupted. Returns the records it changed,
+ * as they were before the change.
+ */
+export async function clearInterruptedUpscales(): Promise<MediaItem[]> {
+  const d = db();
+  const interrupted = [...d.items, ...d.trash].filter((item) => item.upscaling);
+  if (!interrupted.length) return [];
+  const before = interrupted.map((item) => ({ ...item }));
+  for (const item of interrupted) item.upscaling = false;
+  await flush();
+  return before;
+}
+
 export function listTrashItems(): MediaItem[] {
   return [...db().trash].sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
 }
