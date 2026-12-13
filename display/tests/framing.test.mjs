@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/framing.ts', import.meta.url), 'ut
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { manualFramingActive, zoomBadgeText, zoomKeyText } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { manualFramingActive, zoomBadgeText, zoomKeyText, zoomedKeyAction, framingBadge } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('ambient motion pauses while the view is zoomed or panned by hand', () => {
   assert.equal(manualFramingActive({ zoom: 1, panX: 0, panY: 0 }), false);
@@ -29,4 +29,36 @@ test('a zoom press always gets an answer, even at the limits', () => {
   assert.equal(zoomKeyText(3, 3, 1, 3), 'Zoom 300% · maximum');
   assert.equal(zoomKeyText(1, 1, 1, 3), 'Zoom 100% · minimum');
   assert.equal(zoomKeyText(1.4, 1.2, 1, 3), 'Zoom 120%');
+});
+
+test('TV button map: not zoomed, zoomed, and pan mode', () => {
+  const at = (zoomed, panMode) => ({ zoomed, panMode, tvRemote: true });
+  // Not zoomed: up/down zoom, left/right change items, OK falls through to pause.
+  assert.deepEqual(zoomedKeyAction('zoom-in', at(false, false)), { kind: 'zoom', delta: 1 });
+  assert.deepEqual(zoomedKeyAction('zoom-out', at(false, false)), { kind: 'zoom', delta: -1 });
+  assert.deepEqual(zoomedKeyAction('seek-forward', at(false, false)), { kind: 'navigate', direction: 1 });
+  assert.deepEqual(zoomedKeyAction('seek-back', at(false, false)), { kind: 'navigate', direction: -1 });
+  assert.deepEqual(zoomedKeyAction('play-pause', at(false, false)), { kind: 'default' });
+  // Zoomed: up/down still zoom, left/right pan, OK enters pan mode.
+  assert.deepEqual(zoomedKeyAction('zoom-in', at(true, false)), { kind: 'zoom', delta: 1 });
+  assert.deepEqual(zoomedKeyAction('seek-forward', at(true, false)), { kind: 'pan', dx: 1, dy: 0 });
+  assert.deepEqual(zoomedKeyAction('seek-back', at(true, false)), { kind: 'pan', dx: -1, dy: 0 });
+  for (const ok of ['select', 'play-pause', 'play', 'pause']) {
+    assert.deepEqual(zoomedKeyAction(ok, at(true, false)), { kind: 'toggle-pan' }, ok);
+  }
+  // Pan mode: all four directions pan; up shows the top of the picture.
+  assert.deepEqual(zoomedKeyAction('zoom-in', at(true, true)), { kind: 'pan', dx: 0, dy: -1 });
+  assert.deepEqual(zoomedKeyAction('zoom-out', at(true, true)), { kind: 'pan', dx: 0, dy: 1 });
+  assert.deepEqual(zoomedKeyAction('seek-back', at(true, true)), { kind: 'pan', dx: -1, dy: 0 });
+  assert.deepEqual(zoomedKeyAction('play-pause', at(true, true)), { kind: 'toggle-pan' });
+  // Next/previous keys and a desktop OK keep their usual meaning.
+  assert.deepEqual(zoomedKeyAction('next', at(true, false)), { kind: 'default' });
+  assert.deepEqual(zoomedKeyAction('select', { zoomed: true, panMode: false, tvRemote: false }), { kind: 'default' });
+});
+
+test('the badge names the current mode', () => {
+  assert.equal(framingBadge(1, false, true), 'Zoom 100%');
+  assert.equal(framingBadge(1.4, false, true), 'Zoom 140% · ◀▶ pan · OK for pan mode');
+  assert.equal(framingBadge(1.4, true, true), 'Pan mode · ▲▼◀▶ move · OK to zoom');
+  assert.equal(framingBadge(1.4, false, false), 'Zoom 140%');
 });

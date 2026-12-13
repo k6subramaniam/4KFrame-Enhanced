@@ -25,3 +25,44 @@ export function zoomKeyText(current: number, next: number, min: number, max: num
   if (next <= min + 0.001) return label + ' · minimum';
   return label;
 }
+
+export type ZoomedKeyResult =
+  | { kind: 'zoom'; delta: 1 | -1 }
+  | { kind: 'pan'; dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
+  | { kind: 'toggle-pan' }
+  | { kind: 'navigate'; direction: -1 | 1 }
+  | { kind: 'default' };
+
+/**
+ * The TV remote's button map on the player. Built for a TV that sends only ▲ ▼ ◀ ▶ and OK
+ * (as media keys on the user's Chromecast):
+ *   - Not zoomed: ▲/▼ zoom, ◀/▶ previous/next, OK pause/play.
+ *   - Zoomed:     ▲/▼ zoom, ◀/▶ pan left/right, OK switches to pan mode.
+ *   - Pan mode:   ▲/▼/◀/▶ pan, OK switches back to zoom. Zooming out to 100% ends it.
+ * `action` is what playerRemoteAction resolved for the key.
+ */
+export function zoomedKeyAction(
+  action: string,
+  state: { zoomed: boolean; panMode: boolean; tvRemote: boolean },
+): ZoomedKeyResult {
+  const { zoomed, panMode, tvRemote } = state;
+  const vertical = action === 'zoom-in' || action === 'up' ? -1 : action === 'zoom-out' || action === 'down' ? 1 : 0;
+  if (vertical) {
+    if (zoomed && panMode) return { kind: 'pan', dx: 0, dy: vertical };
+    return { kind: 'zoom', delta: vertical === -1 ? 1 : -1 };
+  }
+  const horizontal = action === 'right' || action === 'seek-forward' ? 1 : action === 'left' || action === 'seek-back' ? -1 : 0;
+  if (horizontal) {
+    if (zoomed) return { kind: 'pan', dx: horizontal, dy: 0 };
+    return { kind: 'navigate', direction: horizontal };
+  }
+  if (zoomed && tvRemote && ['select', 'play-pause', 'play', 'pause'].includes(action)) return { kind: 'toggle-pan' };
+  return { kind: 'default' };
+}
+
+/** What the badge says after a key, so the current mode is always visible. */
+export function framingBadge(zoom: number, panMode: boolean, tvRemote: boolean): string {
+  const level = 'Zoom ' + Math.round(zoom * 100) + '%';
+  if (zoom <= 1.001 || !tvRemote) return level;
+  return panMode ? 'Pan mode · ▲▼◀▶ move · OK to zoom' : level + ' · ◀▶ pan · OK for pan mode';
+}

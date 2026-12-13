@@ -29,7 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { manualFramingActive, zoomBadgeText, zoomKeyText } from './framing.js';
+import { framingBadge, manualFramingActive, zoomBadgeText, zoomedKeyAction, zoomKeyText } from './framing.js';
 import { describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
@@ -959,6 +959,7 @@ function handleEvent(event: FrameEvent): void {
       const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, event.config.zoom);
       receivedConfigEvent = true;
       config = event.config;
+      if (config.zoom <= 1.001) remotePanMode = false;
       if (zoomText) showZoomBadge(zoomText);
       applyScreenTransform();
       syncActiveVideoPlaybackProperties(true);
@@ -1078,10 +1079,16 @@ function adjustConfig(patch: Partial<FrameConfig>): void {
   sendControl({ type: 'publicConfig', patch });
 }
 
+/** Remote pan mode: OK while zoomed lets ▲▼ pan instead of zoom. Ends at 100%. */
+let remotePanMode = false;
+
 function setZoom(zoom: number): void {
   const z = clampN(zoom, MIN_ZOOM, MAX_ZOOM);
+  if (z <= MIN_ZOOM + 0.001) remotePanMode = false;
   // Answer every zoom press on screen at once, including at 100% or 300%, where nothing changes.
-  showZoomBadge(zoomKeyText(clampN(config.zoom, MIN_ZOOM, MAX_ZOOM), z <= MIN_ZOOM + 0.001 ? MIN_ZOOM : z, MIN_ZOOM, MAX_ZOOM));
+  const text = zoomKeyText(clampN(config.zoom, MIN_ZOOM, MAX_ZOOM), z <= MIN_ZOOM + 0.001 ? MIN_ZOOM : z, MIN_ZOOM, MAX_ZOOM);
+  showZoomBadge(z > MIN_ZOOM + 0.001 && tvRemoteDetected && !text.includes('·')
+    ? framingBadge(z, false, true) : text);
   adjustConfig(z <= MIN_ZOOM + 0.001 ? { zoom: MIN_ZOOM, panX: 0, panY: 0 } : { zoom: z });
 }
 
@@ -1870,22 +1877,24 @@ function wireRemote(): void {
     }
 
     const zoomed = config.zoom > 1.01;
+    if (!zoomed) remotePanMode = false;
+    // Zoom, pan and pan mode: see zoomedKeyAction for the button map.
+    const framing = zoomedKeyAction(action, { zoomed, panMode: remotePanMode, tvRemote: tvRemoteDetected });
+    if (framing.kind !== 'default') {
+      if (framing.kind === 'zoom') setZoom(config.zoom + framing.delta * ZOOM_STEP);
+      else if (framing.kind === 'navigate') navigateContext(framing.direction);
+      else if (framing.kind === 'pan') {
+        setPan(config.panX + framing.dx * PAN_STEP, config.panY + framing.dy * PAN_STEP);
+        if (tvRemoteDetected) showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
+      } else {
+        remotePanMode = !remotePanMode;
+        showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
+      }
+      hidePlayerControls();
+      e.preventDefault();
+      return;
+    }
     switch (action) {
-      case 'right':
-        if (zoomed) setPan(config.panX + PAN_STEP, config.panY);
-        else navigateContext(1);
-        break;
-      case 'left':
-        if (zoomed) setPan(config.panX - PAN_STEP, config.panY);
-        else navigateContext(-1);
-        break;
-      case 'down':
-        // Defensive fallback: a vertical player input must never switch media.
-        setZoom(config.zoom - ZOOM_STEP);
-        break;
-      case 'up':
-        setZoom(config.zoom + ZOOM_STEP);
-        break;
       case 'back':
         return; // Unclaimed desktop Backspace retains its browser behavior.
       case 'next':
@@ -1893,18 +1902,6 @@ function wireRemote(): void {
         break;
       case 'previous':
         goPrevious();
-        break;
-      case 'seek-forward':
-        navigateContext(1);
-        break;
-      case 'seek-back':
-        navigateContext(-1);
-        break;
-      case 'zoom-in':
-        setZoom(config.zoom + ZOOM_STEP);
-        break;
-      case 'zoom-out':
-        setZoom(config.zoom - ZOOM_STEP);
         break;
       case 'reset-view':
         resetZoomPan();
