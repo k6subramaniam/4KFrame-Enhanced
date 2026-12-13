@@ -101,16 +101,37 @@ Smart Face Match is **off by default**. To opt in, set the server-side flag and 
 FRAME_ENABLE_FACE_MATCH=1
 ```
 
-When enabled, detection runs in the server's local media pipeline. Photos are analyzed after
-server-side image normalization, and videos are analyzed only from the generated poster frame
-rather than by scanning the whole video file. The app persists only app-owned metadata on each
-media item (face bounding boxes, optional local embeddings, and optional labels assigned in the
-admin UI).
+This flag alone enables local face boxes for framing. Leave `FRAME_AUTO_FACE_MATCH`
+unset to keep that mode. To enable local similarity groups, also set
+`FRAME_AUTO_FACE_MATCH=new` for new uploads and imports, or `all` to include
+existing active media. Restart the service after changing variables.
 
-Do **not** configure a detector that sends face images, embeddings, or other biometric data to
-third-party APIs unless you have explicitly decided to do so and have handled the privacy,
-consent, and compliance obligations for your deployment. The built-in default detector is a
-privacy-preserving no-op until a local detector is registered.
+**People & face matches → Scan existing media** also starts a background scan of
+unscanned files. This choice and pause state persist across restarts. Pause takes
+effect after the current file. Uploads have priority. Completed scans, including
+empty detections, are checkpointed in batches. Failed scans can be retried.
+Changing to `new` does not cancel an existing admin-requested scan.
+
+The worker uses the packaged Tiny Face Detector, 68-point landmarks and face
+recognition weights on the server CPU. Native TensorFlow uses one intra-op and
+one inter-op thread in the container. An offline WASM backend is available if the
+native addon cannot load. A custom `FRAME_FACE_MODEL_DIR` needs all three models
+for matching. `FRAME_FACE_INPUT_SIZE` defaults to 416 and accepts multiples of 32
+from 128 through 608. FFmpeg samples videos every five seconds up to 30 frames
+by default, spacing samples farther apart for longer videos. Use
+`FRAME_FACE_VIDEO_INTERVAL_SEC` and `FRAME_FACE_VIDEO_MAX_SAMPLES` to tune the cost.
+The scanner falls back to a poster if a video cannot be decoded.
+
+**Privacy and retention.** The server assigns random similarity group IDs.
+No external face API is used. Face comparisons are suggestions, and names remain
+manual. Normalized boxes, timestamps, manual labels and group IDs are part of
+the catalog. The numeric face descriptors used for matching stay under
+`FRAME_DATA_DIR/face-index-v1`, outside the public media directory, API responses,
+socket events and downloadable catalog backups. Protect the volume and any full
+volume snapshots accordingly. Moving files to Trash retains the index for recovery.
+Permanent media deletion removes the associated index files. Turning matching off
+stops new comparisons and retains past results. A catalog-only restore on a new
+volume requires a scan to rebuild the private index.
 
 ## 5. Show it on a TV
 
@@ -213,7 +234,8 @@ server serves both web UIs. In the dashboard, configure the remaining service li
   | --- | --- | --- | --- |
   | `FRAME_DISABLE_HTTPS` | `1` | Yes | Railway terminates public HTTPS and forwards HTTP to the container. |
   | `FRAME_ADMIN_PASSWORD` | a strong password | Yes for public Railway apps | Use the literal password only; do not append `${{...}}` or reference itself. |
-  | `FRAME_ENABLE_FACE_MATCH` | `1` | Optional | Enables the Smart Face Match pipeline; the built-in detector is a no-op until a local detector is registered. |
+  | `FRAME_ENABLE_FACE_MATCH` | `1` | Optional | Enables local face boxes for framing. |
+  | `FRAME_AUTO_FACE_MATCH` | `new` or `all` | Optional | Also compare faces across files on this server. |
   | `GOOGLE_CLIENT_ID` | Google OAuth client ID | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real ID. |
   | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real secret. |
   | `GOOGLE_REDIRECT_URI` | `https://<your>.up.railway.app/api/google/callback` | Optional | Required only when Google Photos import is enabled; include `https://` and `/api/google/callback`. |

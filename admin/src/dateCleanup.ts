@@ -1,5 +1,5 @@
 import { isFavorite, type MediaItem } from '@4kframe/shared';
-import { calendarError, canReviewDates, dateMatcher, monthRange, type CalendarFilter } from './mediaFilters.js';
+import { calendarError, canReviewDates, dateMatcher, monthRange, sizeLabel, type CalendarFilter, type SizeFilter } from './mediaFilters.js';
 import { deleteItems, fetchTrash, purgeTrashItems } from './api.js';
 import { toast } from './toast.js';
 
@@ -70,7 +70,7 @@ export function reviewedIds(dates: CalendarFilter, preview: MediaItem[], current
 }
 
 export function reviewDateCleanup(
-  area: Area, dates: CalendarFilter, matches: () => MediaItem[], reload: () => Promise<void>, retentionDays: number,
+  area: Area, dates: CalendarFilter & { size?: SizeFilter }, matches: () => MediaItem[], reload: () => Promise<void>, retentionDays: number,
 ): void {
   const dialog = node<HTMLDialogElement>('date-review');
   if (dialog.open || !canReviewDates(dates)) return;
@@ -83,6 +83,7 @@ export function reviewDateCleanup(
   const cancel = node<HTMLButtonElement>('review-cancel');
   node('review-heading').textContent = permanent ? 'Permanently delete from Trash?' : 'Move matches to Trash?';
   node('review-scope').textContent = [dateLabel[dates.dateField], dates.startDate + ' through ' + dates.endDate,
+    ...(!permanent && dates.size && dates.size !== 'all' ? [sizeLabel(dates.size)] : []),
     permanent ? 'All matches in Trash' : 'All matches across every page of these results'].join(' · ');
   node('review-count').textContent = number.format(photos) + ' photos · ' + number.format(preview.length - photos)
     + ' videos · ' + number.format(preview.filter(isFavorite).length) + ' starred';

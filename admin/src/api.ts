@@ -529,3 +529,11 @@ export async function importPickerSession(id: string): Promise<number> {
 export function thumbUrl(item: MediaItem): string {
   return `/photos/${item.thumb}`;
 }
+
+export function faceScanner(action?: 'scan' | 'pause' | 'resume') {
+  return requestJson<import('@4kframe/shared').FaceScanStatus>('/api/admin/faces', action ? {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action }),
+  } : undefined);
+}

@@ -8,6 +8,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import type { MediaItem } from '@4kframe/shared';
+import { forgetFaceSamples } from './faceIndex.js';
 import { MEDIA_DIR } from '../env.js';
 
 /** Every distinct on-disk asset belonging to an item. */
@@ -35,6 +36,12 @@ export async function deleteAssetsForItems(
 ): Promise<{ id: string; asset: string; error: string }[]> {
   const failures: { id: string; asset: string; error: string }[] = [];
   const shared = new Set(retained.flatMap(assetNames));
+  const kept = new Set(retained.map(item => item.id));
+  await Promise.all(items.map(async item => {
+    if (kept.has(item.id)) return;
+    try { await forgetFaceSamples(item.id); }
+    catch (error) { failures.push({ id: item.id, asset: 'face index', error: (error as Error).message }); }
+  }));
   await Promise.all(items.flatMap((item) => assetNames(item).map(async (asset) => {
     if (shared.has(asset)) return;
     try {

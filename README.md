@@ -101,16 +101,24 @@ behind a proxy that rewrites `Host`.
 - **sharp** (optional npm dependency) — image variant generation. Without it, originals
   are served as-is.
 
-### Smart Face Match (optional)
-Smart Face Match is disabled by default. Set **`FRAME_ENABLE_FACE_MATCH=1`** to run the
-CPU-only Tiny Face Detector as a background job after media enters the library. Set
-**`FRAME_FACE_MODEL_DIR`** to override the bundled `server/models/face` directory, and use
-**`FRAME_FACE_INPUT_SIZE`** to select a multiple of 32 from 128 through 608 (default **416**;
-smaller values reduce CPU use but can miss small faces).
+### File size and auto face match
 
-**Privacy:** face processing runs locally on the frame device. The feature computes and stores
-only normalized face bounding boxes for face-aware framing; it does not compute or store
-embeddings or labels, and no image or face data is sent to a biometric or cloud service.
+In **Media library → File size**, enter a minimum, a maximum or both. Each field
+accepts decimals and has its own KB, MB or GB selector. Custom limits include both
+endpoints. **Any size** clears both limits. Size totals use the recorded upload
+size or, for older items, the size of the stored file when available.
+
+Under **People & face matches**, select a suggested group to see its photos and
+videos. The **Similar faces** filter includes groups in two or more separate files.
+Repeated frames in one video count once. Review suggestions before taking action.
+The system never assigns a person's name automatically, and sampled video frames
+can miss brief appearances.
+
+Matching is opt-in. Set `FRAME_ENABLE_FACE_MATCH=1` for local face detection, then
+`FRAME_AUTO_FACE_MATCH=new` for comparison of new uploads and imports. Choose
+**Scan existing media** to include older files, or configure `FRAME_AUTO_FACE_MATCH=all`.
+Pause and resume from the same panel. See [deployment notes](DEPLOY.md#smart-face-match-privacy-optional)
+for model, privacy and storage details.
 
 ## Google Photos
 

@@ -19,7 +19,10 @@ import {
   createBackupSnapshot, downloadBackup, restoreBackup,
   updateFaceLabel, rescanFaces,
 } from './api.js';
+import { faceGroups, matchedItems } from './faceGroups.js';
+import { renderMatches, wireScanControls } from './peoplePanel.js';
 import { reviewDateCleanup, wireCalendar } from './dateCleanup.js';
+import { renderSizeMatches, wireSizeFilter } from './sizeFilterUi.js';
 import { renderSettings } from './settings.js';
 import { ACTIVITY_RANGES, compareActivity, getMediaActivity, isActivitySort, type ActivitySort, type MediaActivityUpdate } from '@4kframe/shared';
 import { recordInteraction } from './activityClient.js';
@@ -52,7 +55,7 @@ import {
   type DatePreset,
   type MediaFilterState,
   type MediaKindFilter,
-  type SizeFilter,
+  sizeLabel,
 } from './mediaFilters.js';
 
 type Mode = 'cast' | 'view' | 'delete';
@@ -66,6 +69,8 @@ let mode: Mode = 'cast';
 let peopleFilter: PeopleFilter = 'all';
 let sortMode: SortMode = 'date-desc';
 let labelFilter = '';
+let matchFilter = '';
+let matches = faceGroups([]);
 let items: MediaItem[] = [];
 let trashItems: MediaItem[] = [];
 let trashRetentionDays = 30;
@@ -139,7 +144,6 @@ const peopleSummary = document.getElementById('people-summary') as HTMLElement |
 const mediaFilterSummary = document.getElementById('media-filter-summary') as HTMLElement | null;
 const mediaKindFilter = document.getElementById('media-kind-filter') as HTMLSelectElement | null;
 const mediaUploaderFilter = document.getElementById('media-uploader-filter') as HTMLSelectElement | null;
-const mediaSizeFilter = document.getElementById('media-size-filter') as HTMLSelectElement | null;
 const mediaStorageFilter = document.getElementById('media-storage-filter') as HTMLSelectElement | null;
 const bulkToolbar = document.getElementById('bulk-toolbar') as HTMLElement | null;
 const selectionCount = document.getElementById('selection-count') as HTMLElement | null;
@@ -621,6 +625,7 @@ function renderGrid(): void {
   const visibleItems = visibleLibraryItems();
   pruneSelectionToCurrentFilters(visibleItems);
   libraryCalendar?.sync(nowPlayingOnly ? 0 : visibleItems.length);
+  renderSizeMatches(visibleItems, nowPlayingOnly);
   const update = document.getElementById('activity-update') as HTMLButtonElement | null;
   if (update) update.hidden = true;
   const more = document.getElementById('media-load-more') as HTMLButtonElement | null;
@@ -678,6 +683,7 @@ function renderGrid(): void {
       `<button class="select-control" type="button" aria-pressed="${selected}" aria-label="${selected ? 'Deselect' : 'Select'} ${escapeHtml(item.file)}">${selected ? '✓' : ''}</button>` +
       `<button type="button" class="incl" aria-pressed="${!excluded}" ${(pendingFavorites.has(item.id) || savingFavorites) ? 'disabled' : ''} title="${excluded ? 'Save to Favorites' : 'Saved to Favorites — tap to remove'}" aria-label="${excluded ? 'Save to Favorites' : 'Remove from Favorites'}">${excluded ? '☆' : '★'}</button></div>` +
       `<div class="tile-info"><strong class="tile-name" title="${escapeHtml(item.originalFilename ?? item.file)}">${escapeHtml(item.originalFilename ?? item.file)}</strong>` +
+      `<span class="tile-size">${formatBytes(item.sizeBytes)}</span>` +
       `<span class="tile-on-tv" ${playing ? '' : 'hidden'}>On TV</span>` +
       `<div class="tile-activity" data-activity-counts>${activityBadges(item)}</div>` +
       '<div class="tile-actions"><button type="button" class="play-now">Play on TV</button><button type="button" class="preview-now">Preview</button></div></div>';
@@ -804,34 +810,15 @@ function filterPeople(source: MediaItem[]): MediaItem[] {
   if (peopleFilter === 'labeled') {
     return source.filter((item) => item.faces?.some((face) => labelFilter ? face.label === labelFilter : Boolean(face.label)));
   }
-  if (peopleFilter === 'similar-faces') return source.filter((item) => hasSimilarFace(item, source));
+  if (peopleFilter === 'similar-faces') return matchedItems(source, matches, matchFilter);
   return source;
-}
-
-function hasSimilarFace(item: MediaItem, source: MediaItem[]): boolean {
-  const embeddings = item.faces?.map((face) => face.embedding).filter((embedding): embedding is number[] => Boolean(embedding?.length)) ?? [];
-  if (!embeddings.length) return false;
-  return source.some((other) => other.id !== item.id && other.faces?.some((face) => (face.embedding?.length ? embeddings.some((embedding) => cosine(embedding, face.embedding ?? []) >= 0.9) : false)));
-}
-
-function cosine(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  let dot = 0;
-  let aMag = 0;
-  let bMag = 0;
-  for (let i = 0; i < len; i += 1) {
-    dot += a[i] * b[i];
-    aMag += a[i] * a[i];
-    bMag += b[i] * b[i];
-  }
-  return aMag && bMag ? dot / (Math.sqrt(aMag) * Math.sqrt(bMag)) : 0;
 }
 
 function renderPeopleSummary(visibleItems: MediaItem[]): void {
   if (!peopleSummary) return;
-  const faceCount = items.reduce((total, item) => total + (item.faces?.length ?? 0), 0);
-  const labelCount = new Set(items.flatMap((item) => item.faces?.map((face) => face.label).filter((label): label is string => Boolean(label)) ?? [])).size;
-  peopleSummary.textContent = `${visibleItems.length}/${items.length} shown · ${faceCount} faces · ${labelCount} labels`;
+  const faceCount = items.reduce((total, item) => total + Number(Boolean(item.faces?.length)), 0);
+  const labelCount = Math.max(0, (labelFilterSelect?.options.length ?? 1) - 1);
+  peopleSummary.textContent = `${numbers.format(visibleItems.length)} shown · ${numbers.format(faceCount)} files with faces in library · ${labelCount} labels`;
 }
 
 function renderMediaFilterSummary(visibleItems: MediaItem[]): void {
@@ -840,7 +827,8 @@ function renderMediaFilterSummary(visibleItems: MediaItem[]): void {
     mediaFilterSummary.textContent = visibleItems.length ? 'Now playing on TV' : 'Nothing playing';
     return;
   }
-  const error = libraryCalendar?.error();
+  const size = mediaFilters.size;
+  const error = libraryCalendar?.error() || (typeof size === 'object' && 'error' in size && size.error);
   if (error) { mediaFilterSummary.textContent = error; return; }
   const total = numbers.format(items.length);
   const parts = [visibleItems.length === items.length ? total + ' items' : numbers.format(visibleItems.length) + ' of ' + total + ' items'];
@@ -850,14 +838,23 @@ function renderMediaFilterSummary(visibleItems: MediaItem[]): void {
   if (mediaFilters.kind !== 'all') parts.push(mediaFilters.kind === 'photo' ? 'photos' : 'videos');
   if (mediaFilters.uploader !== 'all') parts.push(mediaFilters.uploader);
   if (mediaFilters.storage !== 'all') parts.push(mediaFilters.storage);
-  if (mediaFilters.size !== 'all') parts.push(mediaFilters.size.replaceAll('-', ' '));
+  if (size !== 'all') parts.push(sizeLabel(size));
   if (mediaFilters.query) parts.push(`matching “${mediaFilters.query}”`);
   if (ACTIVITY_RANGES.flat().some((key) => mediaFilters[key] !== undefined)) parts.push('count filters applied');
   if (favoritesOnly) parts.push('favorites only');
+  if (peopleFilter !== 'all') parts.push(matchFilter ? 'selected face group' : peopleFilterSelect?.selectedOptions[0].textContent ?? 'people');
   mediaFilterSummary.textContent = parts.join(' · ');
 }
 
 function syncPeopleLabels(): void {
+  matches = faceGroups(items);
+  renderMatches(matches, matchFilter, peopleFilter === 'similar-faces', id => {
+    matchFilter = id;
+    peopleFilter = 'similar-faces';
+    if (peopleFilterSelect) peopleFilterSelect.value = peopleFilter;
+    syncPeopleLabels();
+    applyFilterChange();
+  });
   if (!labelFilterSelect) return;
   const labels = [...new Set(items.flatMap((item) => item.faces?.map((face) => face.label).filter((label): label is string => Boolean(label)) ?? []))].sort();
   labelFilterSelect.innerHTML = '<option value="">Any label</option>' + labels.map((label) => `<option value="${escapeHtml(label)}">${escapeHtml(label)}</option>`).join('');
@@ -883,8 +880,10 @@ function applyFilterChange(focusPlaying = false): void {
 }
 
 function wirePeopleFilters(): void {
+  wireScanControls();
   if (sortSelect) sortMode = (sortSelect.value || sortMode) as SortMode;
   peopleFilterSelect?.addEventListener('change', () => {
+    matchFilter = '';
     peopleFilter = (peopleFilterSelect.value || 'all') as PeopleFilter;
     syncPeopleLabels();
     applyFilterChange();
@@ -925,7 +924,6 @@ function syncMediaFilterControls(): void {
   libraryCalendar.set(mediaFilters);
   if (mediaKindFilter) mediaKindFilter.value = mediaFilters.kind;
   if (mediaUploaderFilter) mediaUploaderFilter.value = mediaFilters.uploader;
-  if (mediaSizeFilter) mediaSizeFilter.value = mediaFilters.size;
   if (mediaStorageFilter) mediaStorageFilter.value = mediaFilters.storage;
 }
 
@@ -964,8 +962,8 @@ function wireMediaFilters(): void {
     mediaFilters.uploader = mediaUploaderFilter.value || 'all';
     applyFilterChange();
   });
-  mediaSizeFilter?.addEventListener('change', () => {
-    mediaFilters.size = (mediaSizeFilter.value || 'all') as SizeFilter;
+  const resetSize = wireSizeFilter((filter) => {
+    mediaFilters.size = filter;
     applyFilterChange();
   });
   mediaStorageFilter?.addEventListener('change', () => {
@@ -983,6 +981,7 @@ function wireMediaFilters(): void {
   });
   document.getElementById('media-filter-reset')?.addEventListener('click', () => {
     mediaFilters = { ...DEFAULT_MEDIA_FILTERS };
+    resetSize();
     favoritesOnly = false;
     nowPlayingOnly = false;
     sortMode = 'date-desc';
@@ -990,7 +989,7 @@ function wireMediaFilters(): void {
     const error = document.getElementById('activity-filter-error');
     if (error) error.textContent = '';
     renderLimit = 60;
-    peopleFilter = 'all'; labelFilter = '';
+    peopleFilter = 'all'; labelFilter = ''; matchFilter = '';
     if (peopleFilterSelect) peopleFilterSelect.value = 'all';
     syncPeopleLabels();
     const search = document.getElementById('media-search') as HTMLInputElement | null;
@@ -1120,6 +1119,19 @@ function wirePlaybackPreviewSocket(): void {
           void syncPlayback();
         } else if (msg.type === 'activity') {
           mergeActivityUpdates(msg.updates);
+        } else if (msg.type === 'faces') {
+          const patches = new Map(msg.updates.map(update => [update.id, update]));
+          for (const item of items) {
+            const patch = patches.get(item.id);
+            if (patch) { item.faces = patch.faces; item.faceScanVersion = patch.faceScanVersion; }
+          }
+          syncPeopleLabels();
+          if (peopleFilter !== 'all' || [...grid.querySelectorAll<HTMLElement>('.tile')].some(tile => patches.has(tile.dataset.mediaId!))) renderGrid();
+          else renderPeopleSummary(visibleLibraryItems());
+          if (activeItem && patches.has(activeItem.id)) {
+            activeItem = items.find(item => item.id === activeItem?.id) ?? activeItem;
+            if (!facesList?.contains(document.activeElement)) renderFacesPanel();
+          }
         } else if (msg.type === 'library') {
           // A socket snapshot can omit file sizes enriched by /api/thumbs.
           const previous = new Map(items.map(item => [item.id, item]));

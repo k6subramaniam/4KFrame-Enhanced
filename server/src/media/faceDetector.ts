@@ -1,67 +1,80 @@
-/** CPU-only Tiny Face Detector adapter. This module is loaded only when explicitly enabled. */
+/** Runs entirely on this server. Imported only when local face matching is enabled. */
 
 import { existsSync } from 'node:fs';
-import path from 'node:path';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as util from 'node:util';
+import sharp from 'sharp';
 import type { FaceMetadata } from '@4kframe/shared';
+import { autoFaceMatchEnabled } from '../env.js';
 import type { FaceDetectionInput } from './faceMatch.js';
 
-interface TensorLike {}
-
-interface TensorflowNode {
-  node: {
-    decodeImage(buffer: Buffer, channels: number): TensorLike;
-  };
-  expandDims(tensor: TensorLike, axis: number): TensorLike;
-  dispose(tensors: TensorLike[]): void;
-}
-
-interface DetectionResult {
-  box: { x: number; y: number; width: number; height: number };
-}
-
-interface FaceApiModule {
-  nets: {
-    tinyFaceDetector: {
-      loadFromDisk(modelPath: string): Promise<void>;
-    };
-  };
-  TinyFaceDetectorOptions: new (options: { inputSize: number }) => unknown;
-  detectAllFaces(input: TensorLike, options: unknown): Promise<DetectionResult[]>;
-}
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const bundledModelDir = path.resolve(__dirname, '../../models/face');
+type FaceApi = typeof import('@vladmandic/face-api');
 const require = createRequire(import.meta.url);
+const bundledModelDir = fileURLToPath(new URL('../../models/face', import.meta.url));
 const packageModelDir = path.join(path.dirname(require.resolve('@vladmandic/face-api/package.json')), 'model');
 const modelDir = process.env.FRAME_FACE_MODEL_DIR
   ? path.resolve(process.env.FRAME_FACE_MODEL_DIR)
   : existsSync(bundledModelDir) ? bundledModelDir : packageModelDir;
 const inputSize = parseInputSize(process.env.FRAME_FACE_INPUT_SIZE);
 
-// tfjs-node must register its native backend before face-api is imported.
-const tensorflowPackage = '@tensorflow/tfjs-node';
-const faceApiPackage = '@vladmandic/face-api';
-const tfModule = await import(tensorflowPackage) as unknown as TensorflowNode & { default?: TensorflowNode };
-const tf = tfModule.default ?? tfModule;
-const faceApiImport = await import(faceApiPackage) as unknown as FaceApiModule & { default?: FaceApiModule };
-const faceApi = faceApiImport.default ?? faceApiImport;
+// Both builds include the same networks. The WASM build uses binaries installed
+// next to the package, so it also works offline when the native addon is absent.
+async function loadFaceApi(): Promise<FaceApi> {
+  // tfjs-node 4.22 uses two legacy helpers that are absent on Node 23+.
+  // The addon can load successfully there and still fail on the first image.
+  if ('isNullOrUndefined' in util && 'isArray' in util) {
+    try { return require('@vladmandic/face-api'); }
+    catch { /* No compatible native addon. Fall through to the local WASM build. */ }
+  }
+  const wasm = require('@tensorflow/tfjs-backend-wasm') as typeof import('@tensorflow/tfjs-backend-wasm');
+  wasm.setThreadsCount(1);
+  const api = require('@vladmandic/face-api/dist/face-api.node-wasm.js') as FaceApi & {
+    tf: { setBackend(name: string): Promise<boolean> };
+  };
+  if (!await api.tf.setBackend('wasm')) throw new Error('Local face detection backend unavailable');
+  return api;
+}
 
-await faceApi.nets.tinyFaceDetector.loadFromDisk(modelDir);
+const faceApi = await loadFaceApi();
+const { tinyFaceDetector, faceLandmark68Net, faceRecognitionNet } = faceApi.nets;
+await tinyFaceDetector.loadFromDisk(modelDir);
+if (autoFaceMatchEnabled()) {
+  await Promise.all([faceLandmark68Net.loadFromDisk(modelDir), faceRecognitionNet.loadFromDisk(modelDir)]);
+}
 const options = new faceApi.TinyFaceDetectorOptions({ inputSize });
 
-/** Detect face bounding boxes locally; no descriptors, embeddings, or labels are computed. */
+/** Return boxes in the caller's pixel coordinates and aligned descriptors for local comparison. */
 export async function detectFacesLocal({ buffer }: FaceDetectionInput): Promise<FaceMetadata[]> {
-  const decoded = tf.node.decodeImage(buffer, 3);
-  const batched = tf.expandDims(decoded, 0);
+  const image = sharp(buffer);
+  const original = await image.metadata();
+  // Bound tensor memory even if a source image is supplied instead of its preview.
+  const { data, info } = await image.resize(896, 896, { fit: 'inside', withoutEnlargement: true })
+    .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  const tensor = faceApi.tf.tensor3d(pixels, [info.height, info.width, 3], 'int32');
   try {
-    const detections = await faceApi.detectAllFaces(batched, options);
-    return detections.map(({ box }) => ({
-      box: { x: box.x, y: box.y, width: box.width, height: box.height },
-    }));
+    const detections = faceApi.detectAllFaces(tensor, options);
+    const faces = autoFaceMatchEnabled()
+      ? await detections.withFaceLandmarks().withFaceDescriptors()
+      : (await detections).map((detection) => ({ detection, descriptor: undefined }));
+    const scaleX = original.width / info.width;
+    const scaleY = original.height / info.height;
+    return faces.flatMap(({ detection: { box }, descriptor }): FaceMetadata[] => {
+      const x = Math.max(0, box.x);
+      const y = Math.max(0, box.y);
+      const width = Math.min(info.width, box.x + box.width) - x;
+      const height = Math.min(info.height, box.y + box.height) - y;
+      if (width <= 0 || height <= 0) return [];
+      const usable = descriptor?.length === 128 && descriptor.every(Number.isFinite) && descriptor.some((v) => v !== 0);
+      return [{
+        box: { x: x * scaleX, y: y * scaleY, width: width * scaleX, height: height * scaleY },
+        ...(usable ? { embedding: Array.from(descriptor) } : {}),
+      }];
+    });
   } finally {
-    tf.dispose([decoded, batched]);
+    tensor.dispose();
   }
 }
 

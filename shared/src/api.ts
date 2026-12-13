@@ -22,7 +22,9 @@ export interface FaceBox {
 
 export interface FaceMetadata {
   box: FaceBox;
-  /** Optional local face embedding vector. Never required and only stored when generated locally. */
+  /** Random local group identifier. A similarity suggestion, never an assigned name. */
+  matchId?: string;
+  /** For in-process comparison only. Stripped before publishing or saving media. */
   embedding?: number[];
   /** Optional app-owned label assigned by an administrator. */
   label?: string;
@@ -97,6 +99,8 @@ export interface MediaItem {
    *  Video detections may include timestampSec + trackId so the admin can jump between appearances.
    *  Labels are app-owned and assigned locally by an administrator. */
   faces?: FaceMetadata[];
+  /** Successful automatic scan, including assets with no detections. */
+  faceScanVersion?: number;
   /** Generic focus/subject regions detected locally on the image, or on the poster for videos. */
   focusRegions?: FocusRegion[];
   /** True while a background H.264 transcode is in progress (video only). */
@@ -257,10 +261,20 @@ export type ControlMessage =
       >> | ApiDataPayload;
     };
 
+export interface FaceScanStatus {
+  state: 'off' | 'starting' | 'unavailable' | 'ready' | 'scanning' | 'paused';
+  matching: boolean;
+  total: number;
+  scanned: number;
+  pending: number;
+  failed: number;
+}
+
 /** Events the server pushes to displays and controllers. */
 export type FrameEvent =
   | { type: 'show'; items: MediaItem[]; interactive: boolean; presentationId?: string }
   | { type: 'activity'; updates: MediaActivityUpdate[] }
+  | { type: 'faces'; updates: Pick<MediaItem, 'id' | 'faces' | 'faceScanVersion'>[] }
   | { type: 'seek'; offsetSec: SeekOffsetSec }
   | { type: 'config'; config: FrameConfig }
   | { type: 'library'; items: MediaItem[] }
