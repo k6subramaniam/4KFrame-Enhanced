@@ -21,8 +21,9 @@ import {
 } from './api.js';
 import { faceGroups, matchedItems } from './faceGroups.js';
 import { renderMatches, wireScanControls } from './peoplePanel.js';
+import { wireDuplicates } from './duplicatesPanel.js';
 import { reviewDateCleanup, wireCalendar } from './dateCleanup.js';
-import { renderSizeMatches, wireSizeFilter } from './sizeFilterUi.js';
+import { renderSizeMatches, setSizeScale, wireSizeFilter } from './sizeFilterUi.js';
 import { renderSettings } from './settings.js';
 import { ACTIVITY_RANGES, compareActivity, getMediaActivity, isActivitySort, type ActivitySort, type MediaActivityUpdate } from '@4kframe/shared';
 import { recordInteraction } from './activityClient.js';
@@ -72,6 +73,7 @@ let labelFilter = '';
 let matchFilter = '';
 let matches = faceGroups([]);
 let items: MediaItem[] = [];
+let renderDuplicates: () => void = () => {};
 let trashItems: MediaItem[] = [];
 let trashRetentionDays = 30;
 const numbers = new Intl.NumberFormat();
@@ -625,6 +627,7 @@ function renderGrid(): void {
   const visibleItems = visibleLibraryItems();
   pruneSelectionToCurrentFilters(visibleItems);
   libraryCalendar?.sync(nowPlayingOnly ? 0 : visibleItems.length);
+  setSizeScale(items);
   renderSizeMatches(visibleItems, nowPlayingOnly);
   const update = document.getElementById('activity-update') as HTMLButtonElement | null;
   if (update) update.hidden = true;
@@ -636,6 +639,7 @@ function renderGrid(): void {
   updateActivityOverview(items);
   syncActivityDock();
   renderPeopleSummary(visibleItems);
+  renderDuplicates();
   renderMediaFilterSummary(visibleItems);
   if (!visibleItems.length) {
     // Distinguish "nothing uploaded yet" from "your filter hid everything" — otherwise a
@@ -881,6 +885,7 @@ function applyFilterChange(focusPlaying = false): void {
 
 function wirePeopleFilters(): void {
   wireScanControls();
+  renderDuplicates = wireDuplicates({ items: () => items, reload: refresh, retentionDays: () => trashRetentionDays });
   if (sortSelect) sortMode = (sortSelect.value || sortMode) as SortMode;
   peopleFilterSelect?.addEventListener('change', () => {
     matchFilter = '';

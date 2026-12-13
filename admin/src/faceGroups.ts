@@ -36,3 +36,13 @@ export function matchedItems(source: MediaItem[], groups: Map<string, FaceGroup>
   return source.filter(item => item.faces?.some(face => face.matchId &&
     groups.has(face.matchId) && (!selected || selected === face.matchId)));
 }
+
+/** "about 2 h 10 min left" from the files remaining and the measured files per second. */
+export function scanTimeLeft(remaining: number, perSecond: number): string {
+  if (!(remaining > 0) || !(perSecond > 0) || !Number.isFinite(perSecond)) return '';
+  const minutes = Math.max(1, Math.round(remaining / perSecond / 60));
+  if (minutes < 60) return 'about ' + minutes + ' min left';
+  const hours = Math.floor(minutes / 60);
+  const rest = Math.round((minutes % 60) / 5) * 5;
+  return 'about ' + hours + ' h' + (rest && rest < 60 ? ' ' + rest + ' min' : '') + ' left';
+}

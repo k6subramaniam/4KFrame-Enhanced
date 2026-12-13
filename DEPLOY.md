@@ -108,13 +108,15 @@ existing active media. Restart the service after changing variables.
 
 **People & face matches → Scan existing media** also starts a background scan of
 unscanned files. This choice and pause state persist across restarts. Pause takes
-effect after the current file. Uploads have priority. Completed scans, including
-empty detections, are checkpointed in batches. Failed scans can be retried.
+effect after the files in progress. Uploads have priority. Completed scans, including
+empty detections, are checkpointed in batches and again when the container stops, so
+a redeploy resumes the scan where it left off. Failed scans can be retried.
 Changing to `new` does not cancel an existing admin-requested scan.
 
 The worker uses the packaged Tiny Face Detector, 68-point landmarks and face
-recognition weights on the server CPU. Native TensorFlow uses one intra-op and
-one inter-op thread in the container. An offline WASM backend is available if the
+recognition weights on the server CPU. `FRAME_FACE_WORKERS` (default 3, at most 8)
+sets how many files are scanned at once; each worker uses one TensorFlow thread, so
+it is roughly the number of CPU cores the scan keeps busy. An offline WASM backend is available if the
 native addon cannot load. A custom `FRAME_FACE_MODEL_DIR` needs all three models
 for matching. `FRAME_FACE_INPUT_SIZE` defaults to 416 and accepts multiples of 32
 from 128 through 608. FFmpeg samples videos every five seconds up to 30 frames
@@ -236,6 +238,7 @@ server serves both web UIs. In the dashboard, configure the remaining service li
   | `FRAME_ADMIN_PASSWORD` | a strong password | Yes for public Railway apps | Use the literal password only; do not append `${{...}}` or reference itself. |
   | `FRAME_ENABLE_FACE_MATCH` | `1` | Optional | Enables local face boxes for framing. |
   | `FRAME_AUTO_FACE_MATCH` | `new` or `all` | Optional | Also compare faces across files on this server. |
+  | `FRAME_FACE_WORKERS` | `1` to `8` (default `3`) | Optional | Files scanned at once. Raise it on a large plan to finish a library scan sooner. |
   | `GOOGLE_CLIENT_ID` | Google OAuth client ID | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real ID. |
   | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real secret. |
   | `GOOGLE_REDIRECT_URI` | `https://<your>.up.railway.app/api/google/callback` | Optional | Required only when Google Photos import is enabled; include `https://` and `/api/google/callback`. |

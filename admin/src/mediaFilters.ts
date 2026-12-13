@@ -52,6 +52,63 @@ export function parseSizeRange(lower: string, lowerUnit: SizeUnit, upper: string
   return { minBytes, maxBytes, label };
 }
 
+/** Range slider resolution. The slider is logarithmic so 50 KB and 5 GB both get room. */
+export const SIZE_SLIDER_STEPS = 1000;
+const SLIDER_FLOOR = 100 * 1024;
+
+/** A round upper end for the slider that covers the largest file in the library. */
+export function sizeSliderTop(largest: number | undefined): number {
+  const target = Math.max(100 * MB, Number.isFinite(largest) ? Number(largest) : 0);
+  for (let unit = 100 * MB; ; unit *= 10) {
+    for (const factor of [1, 2, 5]) if (unit * factor >= target) return unit * factor;
+    if (unit > Number.MAX_SAFE_INTEGER / 100) return Number.MAX_SAFE_INTEGER;
+  }
+}
+
+/** Two significant figures, so a dragged handle lands on readable numbers like 2.4 MB. */
+function roundSize(bytes: number): number {
+  if (bytes <= 0) return 0;
+  const magnitude = 10 ** (Math.floor(Math.log10(bytes)) - 1);
+  return Math.round(bytes / magnitude) * magnitude;
+}
+
+/** Slider position to bytes. Position 0 is "no minimum"; the last position is the top. */
+export function sliderBytes(position: number, top: number): number {
+  const p = Math.min(SIZE_SLIDER_STEPS, Math.max(0, Math.round(position)));
+  if (p === 0) return 0;
+  if (p === SIZE_SLIDER_STEPS) return top;
+  const ratio = (p - 1) / (SIZE_SLIDER_STEPS - 1);
+  return Math.min(top, roundSize(SLIDER_FLOOR * (top / SLIDER_FLOOR) ** ratio));
+}
+
+/** Bytes to the nearest slider position, the inverse of sliderBytes. */
+export function sliderPosition(bytes: number, top: number): number {
+  if (!(bytes > 0)) return 0;
+  if (bytes >= top) return SIZE_SLIDER_STEPS;
+  if (bytes <= SLIDER_FLOOR) return 1;
+  const ratio = Math.log(bytes / SLIDER_FLOOR) / Math.log(top / SLIDER_FLOOR);
+  return Math.min(SIZE_SLIDER_STEPS - 1, Math.max(1, 1 + Math.round(ratio * (SIZE_SLIDER_STEPS - 1))));
+}
+
+/** Split bytes into the number and unit shown in the typed fields. */
+export function sizeFieldValue(bytes: number): { value: string; unit: SizeUnit } {
+  const unit: SizeUnit = bytes >= GB ? 'GB' : bytes >= MB ? 'MB' : 'KB';
+  const amount = bytes / units[unit];
+  const value = amount >= 100 ? String(Math.round(amount)) : String(Math.round(amount * 100) / 100);
+  return { value, unit };
+}
+
+/** Where each quick size puts the slider handles, as [minimum, maximum] in bytes. */
+export function presetBounds(preset: SizePreset, top: number): [number, number] {
+  switch (preset) {
+    case 'under-10mb': return [0, 10 * MB];
+    case '10-100mb': return [10 * MB, 100 * MB];
+    case '100mb-1gb': return [100 * MB, GB];
+    case 'over-1gb': return [GB, top];
+    default: return [0, top];
+  }
+}
+
 export function sizeLabel(size: SizeFilter): string {
   if (typeof size === 'string') return SIZE_PRESETS[size];
   return 'error' in size ? 'Check range' : size.label;

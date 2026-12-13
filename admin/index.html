@@ -561,6 +561,12 @@
           </details>
           <details class="activity-details" id="size-filters">
             <summary>File size <span id="size-filter-label">Any size</span></summary>
+            <div id="size-slider" role="group" aria-label="File size range">
+              <div class="size-slider-track" aria-hidden="true"></div>
+              <input id="media-size-low" type="range" min="0" max="1000" value="0" aria-label="Smallest file size" />
+              <input id="media-size-high" type="range" min="0" max="1000" value="1000" aria-label="Largest file size" />
+            </div>
+            <div id="size-slider-readout" aria-hidden="true">0 – No limit</div>
             <div class="size-bounds">
               <div>
                 <label for="media-size-min">Minimum</label>
@@ -582,7 +588,7 @@
               </div>
             </div>
             <div id="size-error" role="alert"></div>
-            <p id="size-help">Enter either limit or both. The range includes both limits.</p>
+            <p id="size-help">Drag either handle, or type an exact size. The range includes both limits. Files with no recorded size show only with Any size or Size unknown.</p>
             <div id="media-size-filter" role="group" aria-label="Quick file sizes"></div>
             <div id="size-matches" role="status"></div>
           </details>
@@ -658,6 +664,20 @@
             <select id="label-filter" disabled><option value="">Any label</option></select>
           </label>
           <span class="muted" id="people-summary"></span>
+        </div>
+      </details>
+      <details class="panel activity-details" id="duplicates-panel">
+        <summary>Duplicate names <span id="duplicate-count"></span></summary>
+        <p class="muted duplicate-help">Files whose names match apart from copy markers such as (1), (2), [3], copy, Copy of or ~2. A trailing -1 or _2 counts only when the plain name is also in the library. Photos and videos are compared separately. The file marked Keep stays; nothing is selected until you choose.</p>
+        <div class="row duplicate-actions">
+          <button id="duplicate-select-extras" type="button">Select extra copies</button>
+          <label class="duplicate-same"><input id="duplicate-same-size" type="checkbox" checked /> Only copies the same size as the kept file</label>
+        </div>
+        <div id="duplicate-groups" role="group" aria-label="Duplicate name groups"></div>
+        <div class="row duplicate-actions">
+          <span id="duplicate-status" role="status"></span>
+          <button id="duplicate-clear" type="button" disabled>Clear</button>
+          <button id="duplicate-trash" type="button" class="danger" disabled>Move to Trash…</button>
         </div>
       </details>
       <p class="muted" id="hint">Cast mode: click a photo to show it on the frame.</p>

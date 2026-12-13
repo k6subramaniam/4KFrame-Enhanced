@@ -92,6 +92,20 @@ header #logout { display:grid; place-items:center; width:44px; padding:0; font-s
 
 #size-filter-label { margin-left:auto; min-width:0; max-width:68%; overflow-wrap:anywhere; text-align:right; font-size:.82rem; font-weight:500; color:#a0c8ff; }
 #size-filters summary::after { flex:none; }
+#size-slider { --lo:0%; --hi:100%; position:relative; height:44px; margin:.35rem .6rem 0; touch-action:none; }
+.size-slider-track { position:absolute; left:0; right:0; top:50%; height:6px; margin-top:-3px; border-radius:999px;
+  background:linear-gradient(to right,#2a3443 var(--lo),#7fb2ff var(--lo),#7fb2ff var(--hi),#2a3443 var(--hi)); }
+#size-slider input[type=range] { position:absolute; inset:0; z-index:1; width:100%; height:44px; margin:0; background:none; pointer-events:none;
+  -webkit-appearance:none; appearance:none; }
+#size-slider input[type=range]::-webkit-slider-runnable-track { background:none; height:44px; }
+#size-slider input[type=range]::-moz-range-track { background:none; }
+#size-slider input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; pointer-events:auto; width:28px; height:28px; margin-top:8px;
+  border-radius:50%; background:#dbe9ff; border:3px solid #7fb2ff; box-shadow:0 1px 4px rgba(0,0,0,.5); cursor:grab; }
+#size-slider input[type=range]::-moz-range-thumb { pointer-events:auto; width:22px; height:22px; border-radius:50%; background:#dbe9ff;
+  border:3px solid #7fb2ff; cursor:grab; }
+#size-slider input[type=range]:focus-visible::-webkit-slider-thumb { outline:3px solid #fff; outline-offset:2px; }
+#size-slider input[type=range]:focus-visible::-moz-range-thumb { outline:3px solid #fff; outline-offset:2px; }
+#size-slider-readout { margin:0 0 .8rem; text-align:center; font-size:.95rem; font-weight:650; color:#dbe9ff; font-variant-numeric:tabular-nums; }
 .size-bounds,#media-size-filter { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
 .size-bounds label { display:block; color:#b5c0d2; font-size:.84rem; margin-bottom:.35rem; }
 .size-bound { display:grid; grid-template-columns:minmax(0,1fr) 3.8rem; border:1px solid #3b4758; background:#0b1017; border-radius:.7rem; }
@@ -454,3 +468,24 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 .group-cover { display:grid; place-items:center; width:38px; height:38px; border-radius:50%; background:#112030; overflow:hidden; position:relative; color:#aaccff; }
 .group-cover img { position:absolute; max-width:none; height:auto; }
 #people-summary { flex-basis:100%; }
+
+#duplicate-count { margin-left:auto; color:#abd1ff; font-size:.8rem; text-align:right; }
+.duplicate-help { font-size:.8rem; line-height:1.5; }
+.duplicate-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:.6rem 0; }
+.duplicate-actions button { min-height:44px; padding:.45rem .75rem; font-size:.82rem; border-radius:.7rem; }
+.duplicate-same { display:flex; align-items:center; gap:.4rem; font-size:.8rem; color:#c1cddd; min-height:44px; }
+.duplicate-same input { width:20px; height:20px; }
+#duplicate-status { flex:1 1 10rem; min-width:0; font-size:.8rem; color:#c7dfff; font-variant-numeric:tabular-nums; }
+#duplicate-status.error { color:#ffb0b0; }
+#duplicate-groups { display:grid; gap:.6rem; }
+#duplicate-groups > button { min-height:44px; }
+.duplicate-group { border:1px solid #2f3a4b; border-radius:.75rem; padding:.5rem; background:#0f141c; }
+.duplicate-group h3 { margin:.1rem .2rem .45rem; font-size:.82rem; font-weight:650; overflow-wrap:anywhere; }
+.duplicate-row { display:grid; grid-template-columns:24px 48px minmax(0,1fr) auto; align-items:center; gap:.55rem; min-height:56px; padding:.25rem .2rem; cursor:pointer; }
+.duplicate-row input { width:22px; height:22px; }
+.duplicate-row img { width:48px; height:48px; object-fit:cover; border-radius:.4rem; background:#1b2230; }
+.duplicate-text { min-width:0; display:flex; flex-direction:column; gap:.15rem; }
+.duplicate-text strong { font-size:.8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.duplicate-text small { font-size:.7rem; color:#a9b7ca; font-variant-numeric:tabular-nums; }
+.duplicate-keep { font-size:.68rem; font-weight:700; color:#0b1a10; background:#8fe0a5; border-radius:999px; padding:.15rem .5rem; }
+#duplicate-trash:not(:disabled) { border-color:#ff6b6b; color:#ff9b9b; }

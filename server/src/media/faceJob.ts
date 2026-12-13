@@ -10,13 +10,15 @@ import {
 import { detectFacesInImageBuffer, detectorReady, setFaceDetector } from './faceMatch.js';
 import { detectFacesAcrossVideo } from './videoFaces.js';
 import { forgetFaceSamples, groupFaces, loadFaceIndex } from './faceIndex.js';
-import { startFaceWorker } from './faceRuntime.js';
+import { faceWorkerCount, startFacePool } from './faceRuntime.js';
 
 const urgent = new Set<string>();
 const backlog = new Set<string>();
 const failed = new Set<string>();
 let running: Promise<void> | undefined;
-let current: string | undefined;
+/** Media being scanned right now. Several items run at once, one per inference worker. */
+const inFlight = new Set<string>();
+let concurrency = 1;
 let unavailable = false;
 const version = () => autoFaceMatchEnabled() ? 2 : 1;
 const needsScan = (item: MediaItem) => (item.faceScanVersion ?? 0) < version();
@@ -26,7 +28,7 @@ const scanExisting = () => process.env.FRAME_AUTO_FACE_MATCH === 'all' || faceSc
 export function faceScanStatus(): FaceScanStatus {
   const catalog = listItems();
   const paused = faceScanPreferences().paused;
-  const pending = urgent.size + backlog.size + Number(Boolean(current));
+  const pending = urgent.size + backlog.size + inFlight.size;
   return {
     state: !faceMatchEnabled() ? 'off' : unavailable ? 'unavailable' : !detectorReady() ? 'starting'
       : paused ? 'paused' : pending ? 'scanning' : 'ready',
@@ -46,7 +48,8 @@ function stop(error: Error) {
 export async function startFaceScanning(): Promise<void> {
   if (!faceMatchEnabled()) return;
   try {
-    const detector = await startFaceWorker(stop);
+    concurrency = faceWorkerCount();
+    const detector = await startFacePool(stop, concurrency);
     if (autoFaceMatchEnabled()) await loadFaceIndex([...listItems(), ...listTrashItems()]);
     setFaceDetector(detector);
     queueMissingScans();
@@ -62,7 +65,7 @@ export function queueMissingScans(source = listItems()): void {
   // Newest first, independent of the TV's current playback order.
   for (const item of source.sort((a, b) => b.createdAt - a.createdAt)) {
     if (!all && item.faceScanVersion !== 0) continue;
-    if (needsScan(item) && item.id !== current && !urgent.has(item.id)) backlog.add(item.id);
+    if (needsScan(item) && !inFlight.has(item.id) && !urgent.has(item.id)) backlog.add(item.id);
   }
   schedule();
 }
@@ -80,7 +83,7 @@ export async function controlFaceScan(action: 'scan' | 'pause' | 'resume'): Prom
 
 export function enqueueFaceDetection(item: MediaItem): boolean {
   if (!faceMatchEnabled() || unavailable) return false;
-  if (item.id !== current) {
+  if (!inFlight.has(item.id)) {
     backlog.delete(item.id);
     urgent.add(item.id);
   }
@@ -100,66 +103,107 @@ export async function drainFaceQueue(): Promise<void> {
   while (running) await running;
 }
 
+/** Test hook: how many items the queue scans at once. Production sets it from FRAME_FACE_WORKERS. */
+export function setFaceScanConcurrencyForTests(value: number): void {
+  concurrency = Math.max(1, Math.round(value));
+}
+
+// Grouping compares against every known face and then registers the new ones. Run it one
+// item at a time so two copies of a new person scanned in parallel join the same group.
+let grouping: Promise<unknown> = Promise.resolve();
+function serialGroup(id: string, raw: FaceMetadata[]): Promise<FaceMetadata[]> {
+  const result = grouping.then(() => groupFaces(id, raw));
+  grouping = result.catch(() => undefined);
+  return result;
+}
+
 async function runQueue() {
   const changes = new Set<string>();
   async function publish() {
     if (!changes.size) return;
+    const ids = [...changes];
+    changes.clear();
     await checkpointFaceScans();
-    const updates = [...changes].flatMap(id => {
+    const updates = ids.flatMap(id => {
       const latest = getItem(id);
       return latest ? [{ id, faces: latest.faces, faceScanVersion: latest.faceScanVersion }] : [];
     });
     hub.emitEvent({ type: 'faces', updates });
-    changes.clear();
   }
   let lastWrite = Date.now();
   let processed = 0;
   let found = 0;
-  while ((urgent.size || backlog.size) && canRun() && !faceScanPreferences().paused) {
-    const priority = urgent.size > 0;
-    const queue = priority ? urgent : backlog;
-    const id = queue.values().next().value!;
-    queue.delete(id);
-    current = id;
+  let urgentDone = false;
+  let logged = 0;
+
+  async function scanOne(id: string) {
     const item = getItem(id);
-    if (item) {
-      const file = item.file;
-      try {
-        const raw = item.kind === 'video' ? await detectFacesAcrossVideo({ ...item }) : await scanPhoto(item);
+    if (!item) return;
+    const file = item.file;
+    try {
+      const raw = item.kind === 'video' ? await detectFacesAcrossVideo({ ...item }) : await scanPhoto(item);
+      if (getItem(id) === item && file === item.file) {
+        const faces = autoFaceMatchEnabled() ? await serialGroup(id, raw) : raw.map(({ embedding: _private, ...face }) => face);
         if (getItem(id) === item && file === item.file) {
-          const faces = autoFaceMatchEnabled() ? await groupFaces(id, raw) : raw.map(({ embedding: _private, ...face }) => face);
-          if (getItem(id) === item && file === item.file) {
-            preserveLabels(item, faces);
-            item.faces = faces.length ? faces : undefined;
-            item.faceScanVersion = version();
-            // Old ingest-time face regions used raw pixel coordinates. Smart framing
-            // falls back to the normalized faces if no other focus regions exist.
-            if (item.focusRegions) item.focusRegions = item.focusRegions.filter(region => region.source !== 'face');
-            changes.add(id);
-            failed.delete(id);
-            found += faces.length;
-          } else if (!getItem(id) && !getTrashItem(id)) await forgetFaceSamples(id);
-        }
-      } catch (error) {
-        failed.add(id);
-        if (failed.size <= 3) console.warn('Local face scan failed', (error as Error).name);
+          preserveLabels(item, faces);
+          item.faces = faces.length ? faces : undefined;
+          item.faceScanVersion = version();
+          // Old ingest-time face regions used raw pixel coordinates. Smart framing
+          // falls back to the normalized faces if no other focus regions exist.
+          if (item.focusRegions) item.focusRegions = item.focusRegions.filter(region => region.source !== 'face');
+          changes.add(id);
+          failed.delete(id);
+          found += faces.length;
+        } else if (!getItem(id) && !getTrashItem(id)) await forgetFaceSamples(id);
       }
-      // A transcode may have replaced the asset while ffmpeg was reading it.
-      if (getItem(id) && (getItem(id) !== item || file !== item.file)) urgent.add(id);
+    } catch (error) {
+      failed.add(id);
+      if (failed.size <= 3) console.warn('Local face scan failed', (error as Error).name);
     }
-    current = undefined;
-    processed++;
-    const idle = !(urgent.size || backlog.size) || faceScanPreferences().paused || !canRun();
-    if (changes.size && ((priority && !urgent.size) || idle || changes.size >= 48 || Date.now() - lastWrite > 15000)) {
+    // A transcode may have replaced the asset while ffmpeg was reading it.
+    if (getItem(id) && (getItem(id) !== item || file !== item.file)) urgent.add(id);
+  }
+
+  const active = new Set<Promise<void>>();
+  const more = () => (urgent.size || backlog.size) > 0 && canRun() && !faceScanPreferences().paused;
+  while (true) {
+    while (active.size < concurrency && more()) {
+      const priority = urgent.size > 0;
+      const queue = priority ? urgent : backlog;
+      const id = queue.values().next().value!;
+      queue.delete(id);
+      inFlight.add(id);
+      const task: Promise<void> = scanOne(id).finally(() => {
+        inFlight.delete(id);
+        active.delete(task);
+        processed++;
+        if (priority) urgentDone = true;
+      });
+      active.add(task);
+    }
+    if (!active.size) break;
+    await Promise.race(active);
+    const idle = !more() && !active.size;
+    // A fresh upload is published as soon as it and the other urgent items are done.
+    const urgentFlush = urgentDone && !urgent.size;
+    if (changes.size && (urgentFlush || idle || changes.size >= 48 || Date.now() - lastWrite > 15000)) {
+      urgentDone = false;
       await publish();
       lastWrite = Date.now();
     }
-    if (processed === 1 || processed % 500 === 0 || idle) {
+    if (processed === 1 || Math.floor(processed / 500) > logged || idle) {
+      logged = Math.floor(processed / 500);
       console.info(`Face scan progress: ${processed} processed, ${found} detections, ${failed.size} failed, ${urgent.size + backlog.size} queued`);
     }
-    if (!idle && !urgent.size) await new Promise(resolve => setTimeout(resolve, 80));
+    // Leave the event loop a breather for the API between batches of photos.
+    if (more() && !urgent.size) await new Promise(resolve => setTimeout(resolve, 10));
   }
   await publish();
+}
+
+/** Write scan progress now, e.g. before the container stops for a redeploy. */
+export async function checkpointFaceScanProgress(): Promise<void> {
+  await checkpointFaceScans();
 }
 
 async function scanPhoto(item: MediaItem): Promise<FaceMetadata[]> {

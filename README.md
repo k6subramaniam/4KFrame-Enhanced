@@ -101,9 +101,23 @@ behind a proxy that rewrites `Host`.
 - **sharp** (optional npm dependency) — image variant generation. Without it, originals
   are served as-is.
 
+### Duplicate names
+
+**Duplicate names** groups files whose names match apart from copy markers such as
+`(1)`, `[2]`, ` copy`, ` - Copy (3)`, `Copy of …` and `~2`. A trailing `-1` or `_2` counts
+only when the plain name is also in the library, so numbered shots such as `trip_1` and
+`trip_2` are not grouped. Photos and videos are compared separately. Each group marks the
+file to keep: the unmarked name, then the largest, then the oldest. **Select extra copies**
+selects the rest (by default only copies the same size as the kept file), and **Move to
+Trash** asks for confirmation. A group can never lose its last file, and Trash keeps the
+copies restorable for the retention period.
+
 ### File size and auto face match
 
-In **Media library → File size**, enter a minimum, a maximum or both. Each field
+In **Media library → File size**, drag the two handles of the size slider, or type a
+minimum, a maximum or both. The slider is logarithmic, so small photos and large videos
+both get room, and its right end follows the largest file in the library. Dragging fills
+in the fields, and typing moves the handles. Each field
 accepts decimals and has its own KB, MB or GB selector. Custom limits include both
 endpoints. **Any size** clears both limits. Size totals use the recorded upload
 size or, for older items, the size of the stored file when available.
@@ -117,7 +131,9 @@ can miss brief appearances.
 Matching is opt-in. Set `FRAME_ENABLE_FACE_MATCH=1` for local face detection, then
 `FRAME_AUTO_FACE_MATCH=new` for comparison of new uploads and imports. Choose
 **Scan existing media** to include older files, or configure `FRAME_AUTO_FACE_MATCH=all`.
-Pause and resume from the same panel. See [deployment notes](DEPLOY.md#smart-face-match-privacy-optional)
+Pause and resume from the same panel, which also estimates the time left. Several files
+are scanned at once (`FRAME_FACE_WORKERS`, default 3), and a redeploy resumes the scan
+where it stopped. See [deployment notes](DEPLOY.md#smart-face-match-privacy-optional)
 for model, privacy and storage details.
 
 ## Google Photos

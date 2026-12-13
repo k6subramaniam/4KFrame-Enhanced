@@ -32,7 +32,7 @@ import { startRetentionSweep } from './retention.js';
 import { registerLiveCast } from './routes/liveCast.js';
 import { imageProcessingAvailable } from './media/images.js';
 import { videoProcessingAvailable } from './media/video.js';
-import { startFaceScanning } from './media/faceJob.js';
+import { checkpointFaceScanProgress, startFaceScanning } from './media/faceJob.js';
 import { loadOrCreateTls, type TlsMaterial } from './tls.js';
 import * as auth from './auth.js';
 import { startBackupSnapshots } from './backups.js';
@@ -182,6 +182,7 @@ async function main(): Promise<void> {
   }
 
   void startFaceScanning();
+  saveProgressOnShutdown();
 
   startSlideshow();
   startRetentionSweep();
@@ -192,6 +193,20 @@ async function main(): Promise<void> {
   }
   if (!(await videoProcessingAvailable())) {
     httpApp.log.warn('ffmpeg not found — video posters/transcoding disabled (videos served as-is).');
+  }
+}
+
+/**
+ * A redeploy stops the container with SIGTERM. Write the catalog first so a long face scan
+ * resumes where it was instead of repeating the last few dozen items. Never wait long:
+ * the platform kills the process shortly after the signal anyway.
+ */
+function saveProgressOnShutdown(): void {
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      setTimeout(() => process.exit(0), 8000).unref();
+      checkpointFaceScanProgress().catch(() => {}).finally(() => process.exit(0));
+    });
   }
 }
 

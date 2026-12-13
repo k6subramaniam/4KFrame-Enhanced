@@ -1,5 +1,5 @@
 import type { FaceScanStatus } from '@4kframe/shared';
-import type { FaceGroup } from './faceGroups.js';
+import { scanTimeLeft, type FaceGroup } from './faceGroups.js';
 import { faceScanner, thumbUrl } from './api.js';
 import { toast } from './toast.js';
 
@@ -13,6 +13,9 @@ let busy = false;
 let queuedCommand: 'scan' | 'pause' | 'resume' | undefined;
 let timer: number | undefined;
 let limit = 8;
+// Files per second, averaged over the polls while the panel is open.
+let sample: { at: number; scanned: number } | undefined;
+let rate = 0;
 
 function renderStatus(data: FaceScanStatus) {
   const { state, total, scanned, pending, failed, matching } = data;
@@ -31,9 +34,18 @@ function renderStatus(data: FaceScanStatus) {
     ? 'Tap a group to see possible matches. Comparisons stay on this server. Names are added manually.'
     : 'Automatic grouping is off. Your existing labels and groups are still available.';
   title.textContent = matching ? 'Auto face match' : 'Face detection';
+  const now = Date.now();
+  if (!scanning) { sample = undefined; rate = 0; }
+  else if (!sample || scanned < sample.scanned) sample = { at: now, scanned };
+  else if (now - sample.at >= 4000) {
+    const measured = (scanned - sample.scanned) / ((now - sample.at) / 1000);
+    rate = rate ? rate * 0.7 + measured * 0.3 : measured;
+    sample = { at: now, scanned };
+  }
+  const left = scanning ? scanTimeLeft(total - scanned, rate) : '';
   status.textContent = message[state] + (available
     ? ' · ' + numbers.format(scanned) + ' of ' + numbers.format(total) + ' scanned'
-      + (failed ? ' · ' + numbers.format(failed) + ' failed' : '') : '');
+      + (failed ? ' · ' + numbers.format(failed) + ' failed' : '') + (left ? ' · ' + left : '') : '');
   progress.hidden = !available || !total;
   progress.max = Math.max(1, total);
   progress.value = scanned;
