@@ -415,12 +415,12 @@
         <section id="remote-framing" aria-label="Direct TV zoom and pan">
           <div class="remote-framing-head"><strong>Frame position</strong><small>Hold to adjust</small></div>
           <div class="remote-framing-body">
-            <div class="remote-pan-keys" role="group" aria-label="Pan direction">
-              <button type="button" data-remote-crop-action="pan-up" aria-label="Pan up" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+            <div class="remote-pan-keys" role="group" aria-label="Up and down zoom, left and right pan">
+              <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in (up arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
               <button type="button" data-remote-crop-action="pan-left" aria-label="Pan left" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
               <button type="button" data-remote-crop-action="reset" aria-label="Reset zoom and pan to center" disabled><span>◎</span><small>Reset</small></button>
               <button type="button" data-remote-crop-action="pan-right" aria-label="Pan right" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-              <button type="button" data-remote-crop-action="pan-down" aria-label="Pan down" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out (down arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
             </div>
             <div class="remote-zoom-keys" role="group" aria-label="Zoom rocker">
               <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in" disabled><span aria-hidden="true">+</span></button>
@@ -428,7 +428,7 @@
               <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out" disabled><span aria-hidden="true">−</span></button>
             </div>
           </div>
-          <div id="remote-framing-status" class="muted" role="status">Pan when zoomed or cropped.</div>
+          <div id="remote-framing-status" class="muted" role="status">▲ zooms in, ▼ zooms out, ◀ ▶ pan.</div>
         </section>
         <nav id="remote-transport" aria-label="Remote media navigation">
           <button id="remote-prev" class="handheld-key" type="button" aria-label="Previous media" data-label="Previous" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v14H4zM20 5 8 12l12 7z"/></svg></button>

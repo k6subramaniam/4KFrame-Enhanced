@@ -130,7 +130,7 @@ const facesList = document.getElementById('faces-list') as HTMLElement | null;
 const facesKnownLabels = document.getElementById('faces-known-labels') as HTMLDataListElement | null;
 let controlsController: ControlSheetController | null = null;
 let syncExpandedFraming: (state: RemoteFramingState) => void = () => {};
-let remoteFramingStatus = 'Pan when zoomed or cropped.';
+let remoteFramingStatus = '▲ zooms in, ▼ zooms out, ◀ ▶ pan.';
 let lastAudibleTvVolume = 0.7;
 let videoScrubbing = false;
 /** Last usable TV video report; retained across brief network/reporting gaps so the seek bar never flickers. */
@@ -487,7 +487,7 @@ function wireRemoteFraming(): void {
     () => Boolean(activeItem && activeConfig.zoom !== undefined && controlsController?.isOpen()
       && !controlsController.isExpanded() && !document.hidden),
     (button, feedback) => {
-      remoteFramingStatus = 'Pan when zoomed or cropped.';
+      remoteFramingStatus = '▲ zooms in, ▼ zooms out, ◀ ▶ pan.';
       remoteFraming.activate(button.dataset.remoteCropAction ?? '');
       if (feedback) remoteHaptic();
     });
