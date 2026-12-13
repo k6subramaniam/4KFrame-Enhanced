@@ -8,7 +8,7 @@ const source = await readFile(sourceUrl, 'utf8');
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { remoteAction, playerRemoteAction, STANDARD_MEDIA_KEY_CODES, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
+const { isMediaKeyDpadDevice, remoteAction, playerRemoteAction, STANDARD_MEDIA_KEY_CODES, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, TIZEN_REGISTERED_KEYS } =
   await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('Samsung Tizen numeric key codes resolve, which is the whole point of the module', () => {
@@ -251,13 +251,12 @@ test('vertical playback arrows zoom on the very first press, with no Samsung evi
 });
 
 test('a TV whose D-pad arrives as media keys zooms with ▲ and ▼ and still changes items with ◀ ▶', () => {
-  // Exactly what the user's TV reported in the ?debug=1 panel on Dec 13 2026.
+  // Exactly what the user's Chromecast reported in the ?debug=1 panel on Dec 13 2026.
   const up = { key: 'MediaTrackPrevious', keyCode: 177 };
   const down = { key: 'MediaTrackNext', keyCode: 176 };
   const left = { key: 'MediaRewind', keyCode: 227 };
   const right = { key: 'MediaFastForward', keyCode: 228 };
   const ok = { key: 'MediaPlayPause', keyCode: 179 };
-  for (const event of [up, down, left, right, ok]) assert.equal(isTvRemoteSignal(event), true, JSON.stringify(event));
   for (const samsung of [false, true]) {
     for (const menu of [false, true]) {
       assert.equal(playerRemoteAction(up, samsung, menu, true), 'zoom-in');
@@ -267,7 +266,17 @@ test('a TV whose D-pad arrives as media keys zooms with ▲ and ▼ and still ch
   assert.equal(playerRemoteAction(left, false, false, true), 'seek-back');
   assert.equal(playerRemoteAction(right, false, false, true), 'seek-forward');
   assert.equal(playerRemoteAction(ok, false, false, true), 'play-pause');
-  // Without a TV remote, a desktop keyboard's media keys keep skipping.
+  // Anywhere else these are real media keys and keep skipping, even with a TV remote seen.
   assert.equal(playerRemoteAction(up, false), 'previous');
   assert.equal(playerRemoteAction(down, false), 'next');
+});
+
+test('only a Chromecast, or an explicit ?dpad=media, treats media keys as the D-pad', () => {
+  const chromecast = 'Mozilla/5.0 (Linux; Android 14; Chromecast Build/UTTA.260813.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.92 Mobile Safari/537.36';
+  assert.equal(isMediaKeyDpadDevice(chromecast), true);
+  assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 CrKey/1.56.500000'), true);
+  assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158.0 Safari/537.36'), false);
+  assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 SamsungBrowser/3.0'), false);
+  assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (Windows NT 10.0)', '?dpad=media'), true);
+  assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (Windows NT 10.0)', '?debug=1'), false);
 });

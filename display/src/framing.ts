@@ -43,26 +43,30 @@ export type ZoomedKeyResult =
  */
 export function zoomedKeyAction(
   action: string,
-  state: { zoomed: boolean; panMode: boolean; tvRemote: boolean },
+  state: { zoomed: boolean; panMode: boolean; mediaKeyDpad: boolean },
 ): ZoomedKeyResult {
-  const { zoomed, panMode, tvRemote } = state;
+  const { zoomed, panMode, mediaKeyDpad } = state;
   const vertical = action === 'zoom-in' || action === 'up' ? -1 : action === 'zoom-out' || action === 'down' ? 1 : 0;
   if (vertical) {
-    if (zoomed && panMode) return { kind: 'pan', dx: 0, dy: vertical };
+    if (zoomed && panMode && mediaKeyDpad) return { kind: 'pan', dx: 0, dy: vertical };
     return { kind: 'zoom', delta: vertical === -1 ? 1 : -1 };
   }
-  const horizontal = action === 'right' || action === 'seek-forward' ? 1 : action === 'left' || action === 'seek-back' ? -1 : 0;
-  if (horizontal) {
-    if (zoomed) return { kind: 'pan', dx: horizontal, dy: 0 };
-    return { kind: 'navigate', direction: horizontal };
+  // Arrow keys pan when zoomed everywhere. Rewind/fast-forward only do on a device whose
+  // ◀ ▶ arrive as those keys; elsewhere they keep changing items.
+  const arrow = action === 'right' ? 1 : action === 'left' ? -1 : 0;
+  const seek = action === 'seek-forward' ? 1 : action === 'seek-back' ? -1 : 0;
+  if (arrow || seek) {
+    const direction = (arrow || seek) as -1 | 1;
+    if (zoomed && (arrow || mediaKeyDpad)) return { kind: 'pan', dx: direction, dy: 0 };
+    return { kind: 'navigate', direction };
   }
-  if (zoomed && tvRemote && ['select', 'play-pause', 'play', 'pause'].includes(action)) return { kind: 'toggle-pan' };
+  if (zoomed && mediaKeyDpad && ['select', 'play-pause', 'play', 'pause'].includes(action)) return { kind: 'toggle-pan' };
   return { kind: 'default' };
 }
 
 /** What the badge says after a key, so the current mode is always visible. */
-export function framingBadge(zoom: number, panMode: boolean, tvRemote: boolean): string {
+export function framingBadge(zoom: number, panMode: boolean, mediaKeyDpad: boolean): string {
   const level = 'Zoom ' + Math.round(zoom * 100) + '%';
-  if (zoom <= 1.001 || !tvRemote) return level;
+  if (zoom <= 1.001 || !mediaKeyDpad) return level;
   return panMode ? 'Pan mode · ▲▼◀▶ move · OK to zoom' : level + ' · ◀▶ pan · OK for pan mode';
 }

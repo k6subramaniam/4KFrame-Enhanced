@@ -30,7 +30,7 @@ import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
 import { framingBadge, manualFramingActive, zoomBadgeText, zoomedKeyAction, zoomKeyText } from './framing.js';
-import { describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
+import { isMediaKeyDpadDevice, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -87,6 +87,10 @@ let videoSkipTimer: ReturnType<typeof window.setTimeout> | undefined;
 let displayMediaToken: string | undefined;
 /** `?debug=1` — the on-screen diagnostics panel, and the key log that feeds it. */
 const debugEnabled = new URLSearchParams(window.location.search).has('debug');
+/** Remote pan mode: OK while zoomed lets ▲▼ pan instead of zoom. Ends at 100%. */
+let remotePanMode = false;
+/** This device's remote sends its D-pad as media keys (the user's Chromecast). */
+const mediaKeyDpad = isMediaKeyDpadDevice(navigator.userAgent, window.location.search);
 const PLAYBACK_REPORT_INTERVAL_MS = 1_000;
 const DISPLAY_HEARTBEAT_MS = 5_000;
 const VIDEO_SEEK_SECONDS = 10;
@@ -672,7 +676,7 @@ function initVideoDiagnostics(): void {
         + ` pump=${videoFramePumpHandle ? 'on' : 'off'}`
         + ` tick=${paintTickTimer === undefined ? 'off' : 'on'}`,
       `tizen     registered=${tizenRegisteredKeys.length ? tizenRegisteredKeys.join(',') : '(none — not a Tizen app)'}`,
-      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} samsungZoom=${samsungRemoteDetected} forced=${forceSamsungRemote} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
+      `controls  visible=${bottomControllerVisible()} menu=${keyboardControlsActive} tv=${tvRemoteDetected} samsungZoom=${samsungRemoteDetected} forced=${forceSamsungRemote} mediaDpad=${mediaKeyDpad} pointerBlocked=${!remotePointerGuard.allowsPointer(performance.now())}`,
       'keys      key / code / keyCode -> action',
       ...(recentRemoteKeys.length ? recentRemoteKeys.map((line) => `          ${line}`) : ['          (press a remote button)']),
     ].join('\n');
@@ -1079,15 +1083,13 @@ function adjustConfig(patch: Partial<FrameConfig>): void {
   sendControl({ type: 'publicConfig', patch });
 }
 
-/** Remote pan mode: OK while zoomed lets ▲▼ pan instead of zoom. Ends at 100%. */
-let remotePanMode = false;
 
 function setZoom(zoom: number): void {
   const z = clampN(zoom, MIN_ZOOM, MAX_ZOOM);
   if (z <= MIN_ZOOM + 0.001) remotePanMode = false;
   // Answer every zoom press on screen at once, including at 100% or 300%, where nothing changes.
   const text = zoomKeyText(clampN(config.zoom, MIN_ZOOM, MAX_ZOOM), z <= MIN_ZOOM + 0.001 ? MIN_ZOOM : z, MIN_ZOOM, MAX_ZOOM);
-  showZoomBadge(z > MIN_ZOOM + 0.001 && tvRemoteDetected && !text.includes('·')
+  showZoomBadge(z > MIN_ZOOM + 0.001 && mediaKeyDpad && !text.includes('·')
     ? framingBadge(z, false, true) : text);
   adjustConfig(z <= MIN_ZOOM + 0.001 ? { zoom: MIN_ZOOM, panX: 0, panY: 0 } : { zoom: z });
 }
@@ -1813,7 +1815,7 @@ function wireRemote(): void {
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
       && isPublicControlTarget(target);
-    const action = playerRemoteAction(e, samsungRemoteDetected, inControls, tvRemoteDetected);
+    const action = playerRemoteAction(e, samsungRemoteDetected, inControls, mediaKeyDpad);
     noteRemoteKey(e, action);
     if (!action) return;
 
@@ -1879,13 +1881,13 @@ function wireRemote(): void {
     const zoomed = config.zoom > 1.01;
     if (!zoomed) remotePanMode = false;
     // Zoom, pan and pan mode: see zoomedKeyAction for the button map.
-    const framing = zoomedKeyAction(action, { zoomed, panMode: remotePanMode, tvRemote: tvRemoteDetected });
+    const framing = zoomedKeyAction(action, { zoomed, panMode: remotePanMode, mediaKeyDpad });
     if (framing.kind !== 'default') {
       if (framing.kind === 'zoom') setZoom(config.zoom + framing.delta * ZOOM_STEP);
       else if (framing.kind === 'navigate') navigateContext(framing.direction);
       else if (framing.kind === 'pan') {
         setPan(config.panX + framing.dx * PAN_STEP, config.panY + framing.dy * PAN_STEP);
-        if (tvRemoteDetected) showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
+        if (mediaKeyDpad) showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
       } else {
         remotePanMode = !remotePanMode;
         showZoomBadge(framingBadge(config.zoom, remotePanMode, true));

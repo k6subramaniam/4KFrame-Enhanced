@@ -182,7 +182,7 @@ export function playerRemoteAction(
   event: RemoteKeyEvent,
   samsungRemote: boolean,
   menuActive = false,
-  tvRemote = false,
+  mediaKeyDpad = false,
 ): RemoteAction | null {
   const action = remoteAction(event);
   if (action === 'back') return action;
@@ -191,8 +191,9 @@ export function playerRemoteAction(
   // Recorded on the user's TV (Dec 13 2026, ?debug=1): ▲ = MediaTrackPrevious / 177,
   // ▼ = MediaTrackNext / 176, ◀ ▶ = MediaRewind 227 / MediaFastForward 228, OK = 179.
   // On the player ▲ zooms in and ▼ zooms out; ◀ ▶ keep changing items (seek-back/forward).
-  // Only once a TV remote has been seen, so a desktop keyboard's media keys still skip.
-  if (tvRemote && (event.keyCode === 177 || event.keyCode === 176)) {
+  // Only on such a device (see isMediaKeyDpadDevice): elsewhere the same codes are real
+  // media keys, which must keep skipping even after other media keys were pressed.
+  if (mediaKeyDpad && (event.keyCode === 177 || event.keyCode === 176)) {
     return event.keyCode === 177 ? 'zoom-in' : 'zoom-out';
   }
 
@@ -282,4 +283,13 @@ export function registerTizenMediaKeys(
     }
   }
   return registered;
+}
+
+/**
+ * Devices whose remote D-pad arrives as media keys rather than arrows. Chromecast with
+ * Google TV runs the frame in a WebView whose user agent says "Chromecast"; the Cast
+ * receiver's own browser says "CrKey". `?dpad=media` opts any other device in.
+ */
+export function isMediaKeyDpadDevice(userAgent: string, search = ''): boolean {
+  return /\bChromecast\b|\bCrKey\b/i.test(userAgent) || new URLSearchParams(search).get('dpad') === 'media';
 }
