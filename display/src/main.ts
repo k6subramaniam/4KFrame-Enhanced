@@ -29,6 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
+import { manualFramingActive, zoomBadgeText } from './framing.js';
 import { describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
@@ -250,7 +251,7 @@ function stopMotion(): void {
 
 function startMotion(): void {
   stopMotion();
-  if (config.motion === 'off') return;
+  if (config.motion === 'off' || manualFramingActive(config)) return;
   const seconds = config.photoPeriod > 0 ? config.photoPeriod : 12;
   const z = 1.18;
   const sign = () => (Math.random() < 0.5 ? -1 : 1);
@@ -940,11 +941,25 @@ function endLiveCast(): void {
   else rerender().catch((err) => console.error(err));
 }
 
+const zoomBadge = document.getElementById('zoom-badge');
+let zoomBadgeTimer: ReturnType<typeof window.setTimeout> | undefined;
+
+/** Brief confirmation that a zoom press landed, from the TV remote or the phone. */
+function showZoomBadge(text: string): void {
+  if (!zoomBadge) return;
+  zoomBadge.textContent = text;
+  zoomBadge.classList.remove('hidden');
+  window.clearTimeout(zoomBadgeTimer);
+  zoomBadgeTimer = window.setTimeout(() => zoomBadge.classList.add('hidden'), 1500);
+}
+
 function handleEvent(event: FrameEvent): void {
   switch (event.type) {
-    case 'config':
+    case 'config': {
+      const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, event.config.zoom);
       receivedConfigEvent = true;
       config = event.config;
+      if (zoomText) showZoomBadge(zoomText);
       applyScreenTransform();
       syncActiveVideoPlaybackProperties(true);
       applyOverlays(config);
@@ -952,6 +967,7 @@ function handleEvent(event: FrameEvent): void {
       updateControlStates();
       rerender().catch((err) => console.error(err));
       break;
+    }
     case 'show':
       // Always remember the latest real payload, even while a live cast covers the screen,
       // so ending the cast can repaint instantly without waiting for the next rotation.
