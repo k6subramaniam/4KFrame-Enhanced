@@ -516,7 +516,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
       }
     }
     const removed = await removeTrashItems(ids);
-    const failures = await deleteAssetsForItems(removed, [...listItems(), ...listTrashItems()]);
+    const failures = await deleteTrashedAssets(removed);
     invalidateStorageCache();
     if (failures.length) return reply.code(207).send({ ok: false, deleted: ids, failures });
     return { ok: true, deleted: ids, failures: [] };
@@ -526,7 +526,8 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     const ids = listTrashItems().map((item) => item.id);
     if (!ids.length) return { ok: true, deleted: [], failures: [] };
     const removed = await removeTrashItems(ids);
-    const failures = await deleteAssetsForItems(removed);
+    const failures = await deleteTrashedAssets(removed);
+    invalidateStorageCache();
     if (failures.length) return reply.code(207).send({ ok: false, deleted: ids, failures });
     return { ok: true, deleted: ids, failures: [] };
   });
@@ -754,7 +755,16 @@ async function purgeExpiredTrash(): Promise<void> {
   const expired = listTrashItems().filter((item) => (item.trashExpiresAt ?? Number.POSITIVE_INFINITY) <= now);
   if (!expired.length) return;
   const removed = await removeTrashItems(expired.map((item) => item.id));
-  await deleteAssetsForItems(removed);
+  await deleteTrashedAssets(removed);
+}
+
+/**
+ * Permanently delete the files of records just removed from Trash, skipping any file that a
+ * library item or another Trash record still points at (and its face samples, when the same
+ * id is still in the library).
+ */
+function deleteTrashedAssets(removed: MediaItem[]) {
+  return deleteAssetsForItems(removed, [...listItems(), ...listTrashItems()]);
 }
 
 async function withStorage() {

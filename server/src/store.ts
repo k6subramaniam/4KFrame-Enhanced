@@ -79,10 +79,21 @@ export async function initStore(): Promise<void> {
       authSecret: parsed.authSecret,
       activityReceipts: Array.isArray(parsed.activityReceipts) ? parsed.activityReceipts.slice(-4096) : [],
     };
+    // Older restores could leave one id both active and in Trash. The library copy wins, so
+    // emptying Trash can never delete files a library item still shows.
+    if (dropTrashShadowedByLibrary(doc)) await flush();
   } catch {
     doc = { config: defaultConfig(), items: [], trash: [], order: [] };
     await flush();
   }
+}
+
+/** Remove Trash records whose id is also active. Returns how many were dropped. */
+function dropTrashShadowedByLibrary(d: DbDocument): number {
+  const activeIds = new Set(d.items.map((item) => item.id));
+  const before = d.trash.length;
+  d.trash = d.trash.filter((item) => !activeIds.has(item.id));
+  return before - d.trash.length;
 }
 
 function db(): DbDocument {
@@ -393,6 +404,10 @@ export async function restoreSafeBackup(input: unknown): Promise<{
   const trashById = new Map(d.trash.map((item) => [item.id, item]));
   for (const item of validTrash) trashById.set(item.id, item);
   d.trash = [...trashById.values()];
+  // Library and Trash were merged independently: an item active in the backup but trashed
+  // since (or the reverse) is now in both. Keep it in the library so a later empty-Trash
+  // can't delete the files the restored library entry points at.
+  dropTrashShadowedByLibrary(d);
 
   const activeIds = new Set(d.items.map((item) => item.id));
   const requestedOrder = (backup.order as string[]).filter((id) => activeIds.has(id));
