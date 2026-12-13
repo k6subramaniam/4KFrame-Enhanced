@@ -484,10 +484,23 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   app.delete('/api/trash/items', async (req, reply) => {
     const ids = mediaIds(req.body);
     if (!ids) return reply.code(400).send({ error: 'invalid media ids' });
-    const missing = ids.filter((id) => !getTrashItem(id));
+    const current = new Map(listTrashItems().map(item => [item.id, item]));
+    const missing = ids.filter(id => !current.has(id));
     if (missing.length) return reply.code(404).send({ error: 'trash media not found', missing });
+    // Older clients send IDs alone. For reviewed batches, validate every entry
+    // before removeTrashItems synchronously removes any records.
+    const { expectedTrashedAt } = req.body as { expectedTrashedAt?: unknown };
+    if (expectedTrashedAt !== undefined) {
+      if (!Array.isArray(expectedTrashedAt) || expectedTrashedAt.length !== ids.length
+        || expectedTrashedAt.some(value => value !== null && !Number.isSafeInteger(value))) {
+        return reply.code(400).send({ error: 'Invalid Trash timestamps.' });
+      }
+      if (ids.some((id, index) => (current.get(id)!.trashedAt ?? null) !== expectedTrashedAt[index])) {
+        return reply.code(409).send({ error: 'Trash changed. Review the items again.' });
+      }
+    }
     const removed = await removeTrashItems(ids);
-    const failures = await deleteAssetsForItems(removed);
+    const failures = await deleteAssetsForItems(removed, [...listItems(), ...listTrashItems()]);
     invalidateStorageCache();
     if (failures.length) return reply.code(207).send({ ok: false, deleted: ids, failures });
     return { ok: true, deleted: ids, failures: [] };

@@ -43,3 +43,12 @@ Deploy the shared/server/admin/display build together; refresh admin and display
 ## Coverage
 
 Shared tests cover zero defaults, input validation, numeric sorting, combined ranges and summaries. Server tests cover concurrent increments, retry conflicts, reload persistence, display receipt validation, Live Cast exclusion, Trash preservation, query pagination and API authentication. Admin tests cover combined filters, batching, retries and authentication failures. Browser fixtures cover quick-action command isolation and video decode readiness before a play receipt. Desktop/mobile fixture UI checks cover incremental rendering, filters, selection/deselection and single keyboard activation.
+
+## Cleanup by month or date range
+
+1. Open **Media library → Dates, source & cleanup**. Choose **Upload date** or **Original date**. If an original date is unavailable, the frame uses the library date.
+2. Pick **Whole month** or fill both **From** and **To**. Both days are included in your device’s local time zone. Use the same date twice for a single day.
+3. Use **View results** to inspect individual items. **Review for Trash** covers every page that matches all current library filters, including search, type and Favorites. The review shows counts and sample filenames. Cancel to change the filters or confirm to move those items to Trash for 30 days.
+4. **Open Trash** copies the date range and date type. Trash has its own results, including earlier deletions, and does not apply the other library filters. You can also filter by **Moved to Trash**. Select specific items to restore or delete them, or choose **Review permanent deletion** to review every matching item in Trash. Permanent deletion frees storage and cannot be undone.
+
+A change to the date filter clears the Trash selection. The admin disables date cleanup for incomplete or reversed ranges. The review checks for changes before sending explicit IDs in batches of up to 500. The server checks the reviewed Trash timestamps to prevent a restored and re-trashed item from being deleted under a stale confirmation. If a batch fails, earlier batches may already have completed. Check the refreshed results before retrying.

@@ -3,7 +3,7 @@ import {
   compareActivity, isActivitySort, matchesActivity, mediaActivitySummary, parseActivityFilters,
   type MediaItem,
 } from '@4kframe/shared';
-import { getItem, listItems, recordMediaInteraction, recordMediaPresentation } from './store.js';
+import { listItems, recordMediaInteraction, recordMediaPresentation } from './store.js';
 import { getCurrent, getCurrentPresentationId } from './slideshow.js';
 import { getActiveLiveCast } from './liveCast.js';
 import { hub } from './hub.js';
@@ -55,7 +55,6 @@ export async function registerMediaActivity(app: FastifyInstance): Promise<void>
       || !body.ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256)) {
       return reply.code(400).send({ error: 'Invalid activity event.' });
     }
-    if (body.ids.some((id) => !getItem(id as string))) return reply.code(404).send({ error: 'Media not found.' });
     const result = await recordMediaInteraction(body.ids as string[], body.kind, body.eventId);
     if (!result.ok) return reply.code(result.error === 'conflict' ? 409 : 404).send({ error: result.error });
     if (!result.duplicate) hub.emitEvent({ type: 'activity', updates: result.updates });

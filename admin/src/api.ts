@@ -65,8 +65,9 @@ export async function restoreBackup(backup: FrameBackup): Promise<{
   });
 }
 
-export async function fetchItems(): Promise<MediaItem[]> {  const res = await fetch('/api/thumbs');
-  const json = (await res.json()) as { items: MediaItem[] };
+export async function fetchItems(): Promise<MediaItem[]> {
+  const json = await requestJson<{ items: MediaItem[] }>('/api/thumbs');
+  if (!Array.isArray(json.items)) throw new Error('The library could not be loaded.');
   return json.items;
 }
 
@@ -269,14 +270,16 @@ export async function deleteItem(id: string): Promise<void> {
   await requestJson(`/api/delete/${id}`);
 }
 
-const BULK_ID_BATCH_SIZE = 500;
+export const BULK_ID_BATCH_SIZE = 500;
 
 async function forEachIdBatch(
   ids: string[],
   action: (batch: string[]) => Promise<void>,
+  progress?: (done: number) => void,
 ): Promise<void> {
   for (let offset = 0; offset < ids.length; offset += BULK_ID_BATCH_SIZE) {
     await action(ids.slice(offset, offset + BULK_ID_BATCH_SIZE));
+    progress?.(Math.min(ids.length, offset + BULK_ID_BATCH_SIZE));
   }
 }
 
@@ -288,12 +291,12 @@ export async function setItemsEnabled(ids: string[], enabled: boolean): Promise<
   });
 }
 
-export async function deleteItems(ids: string[]): Promise<void> {
+export async function deleteItems(ids: string[], progress?: (done: number) => void): Promise<void> {
   await forEachIdBatch(ids, async (batch) => {
     await requestJson('/api/items', {
       method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: batch }),
     });
-  });
+  }, progress);
 }
 
 export async function restoreTrashItems(ids: string[]): Promise<void> {
@@ -304,16 +307,16 @@ export async function restoreTrashItems(ids: string[]): Promise<void> {
   });
 }
 
-export async function purgeTrashItems(ids: string[]): Promise<void> {
-  await forEachIdBatch(ids, async (batch) => {
+/** A restored item may have the same ID the next time it enters Trash. */
+export async function purgeTrashItems(items: MediaItem[], progress?: (done: number) => void): Promise<void> {
+  const timestamps = new Map(items.map(item => [item.id, item.trashedAt ?? null]));
+  await forEachIdBatch([...timestamps.keys()], async (ids) => {
+    const expectedTrashedAt = ids.map(id => timestamps.get(id));
     await requestJson('/api/trash/items', {
-      method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: batch }),
+      method: 'DELETE', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids, expectedTrashedAt }),
     });
-  });
-}
-
-export async function emptyTrash(): Promise<void> {
-  await requestJson('/api/trash', { method: 'DELETE' });
+  }, progress);
 }
 
 export async function playFavorites(
