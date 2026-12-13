@@ -1806,7 +1806,7 @@ function wireRemote(): void {
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
       && isPublicControlTarget(target);
-    const action = playerRemoteAction(e, samsungRemoteDetected, inControls);
+    const action = playerRemoteAction(e, samsungRemoteDetected, inControls, tvRemoteDetected);
     noteRemoteKey(e, action);
     if (!action) return;
 

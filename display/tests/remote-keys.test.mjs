@@ -249,3 +249,25 @@ test('vertical playback arrows zoom on the very first press, with no Samsung evi
   assert.equal(playerRemoteAction({ key: 'PageUp', keyCode: 33 }, false), 'previous');
   assert.equal(playerRemoteAction({ key: 'PageDown', keyCode: 34 }, false), 'next');
 });
+
+test('a TV whose D-pad arrives as media keys zooms with ▲ and ▼ and still changes items with ◀ ▶', () => {
+  // Exactly what the user's TV reported in the ?debug=1 panel on Dec 13 2026.
+  const up = { key: 'MediaTrackPrevious', keyCode: 177 };
+  const down = { key: 'MediaTrackNext', keyCode: 176 };
+  const left = { key: 'MediaRewind', keyCode: 227 };
+  const right = { key: 'MediaFastForward', keyCode: 228 };
+  const ok = { key: 'MediaPlayPause', keyCode: 179 };
+  for (const event of [up, down, left, right, ok]) assert.equal(isTvRemoteSignal(event), true, JSON.stringify(event));
+  for (const samsung of [false, true]) {
+    for (const menu of [false, true]) {
+      assert.equal(playerRemoteAction(up, samsung, menu, true), 'zoom-in');
+      assert.equal(playerRemoteAction(down, samsung, menu, true), 'zoom-out');
+    }
+  }
+  assert.equal(playerRemoteAction(left, false, false, true), 'seek-back');
+  assert.equal(playerRemoteAction(right, false, false, true), 'seek-forward');
+  assert.equal(playerRemoteAction(ok, false, false, true), 'play-pause');
+  // Without a TV remote, a desktop keyboard's media keys keep skipping.
+  assert.equal(playerRemoteAction(up, false), 'previous');
+  assert.equal(playerRemoteAction(down, false), 'next');
+});

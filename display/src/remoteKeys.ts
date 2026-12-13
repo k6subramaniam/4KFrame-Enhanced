@@ -182,9 +182,19 @@ export function playerRemoteAction(
   event: RemoteKeyEvent,
   samsungRemote: boolean,
   menuActive = false,
+  tvRemote = false,
 ): RemoteAction | null {
   const action = remoteAction(event);
   if (action === 'back') return action;
+
+  // Some TV browsers send no arrow keys at all: the remote's D-pad arrives as media keys.
+  // Recorded on the user's TV (Dec 13 2026, ?debug=1): ▲ = MediaTrackPrevious / 177,
+  // ▼ = MediaTrackNext / 176, ◀ ▶ = MediaRewind 227 / MediaFastForward 228, OK = 179.
+  // On the player ▲ zooms in and ▼ zooms out; ◀ ▶ keep changing items (seek-back/forward).
+  // Only once a TV remote has been seen, so a desktop keyboard's media keys still skip.
+  if (tvRemote && (event.keyCode === 177 || event.keyCode === 176)) {
+    return event.keyCode === 177 ? 'zoom-in' : 'zoom-out';
+  }
 
   // Explicit skip buttons control zoom on Samsung even if the menu has focus.
   // Tizen numbers take priority over an inconsistent reported key name.
