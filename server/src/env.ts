@@ -52,3 +52,8 @@ export function detectLanAddress(port: number = HTTP_PORT): string {
   const ip = detectLanIp();
   return ip ? `http://${ip}:${port}` : `http://localhost:${port}`;
 }
+
+/** Separate opt-in. Existing framing-only installations must not create descriptors. */
+export function autoFaceMatchEnabled(): boolean {
+  return faceMatchEnabled() && ['new', 'all'].includes(process.env.FRAME_AUTO_FACE_MATCH ?? '');
+}

@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8"><title>RUNNING</title></head>
+  <body>
+    <div id="app">
+      <canvas id="gl"></canvas>
+      <div id="video-bg"></div>
+      <video id="video"></video>
+      <div id="clock"></div>
+      <div id="caption"></div>
+      <div id="qr"><img alt=""></div>
+      <div id="status"></div>
+      <section id="public-controls">
+        <nav id="public-bottom-controller"></nav>
+        <button id="public-controls-toggle" type="button">Controls</button>
+        <aside id="public-control-panel">
+          <section id="public-zoom-pan-section" data-collapsed="false">
+            <button id="public-zoom-pan-toggle" type="button" aria-controls="public-zoom-pan-body" aria-expanded="true">Zoom &amp; Pan</button>
+            <div id="public-zoom-pan-body">
+              <button id="public-zoom-in" type="button" data-quick-action="zoom-in">Zoom In</button>
+              <button id="public-zoom-out" type="button" data-quick-action="zoom-out">Zoom Out</button>
+              <button id="public-pan-up" type="button" data-quick-action="pan-up">Pan Up</button>
+              <button id="public-pan-down" type="button" data-quick-action="pan-down">Pan Down</button>
+              <button id="public-pan-left" type="button" data-quick-action="pan-left">Pan Left</button>
+              <button id="public-pan-right" type="button" data-quick-action="pan-right">Pan Right</button>
+            </div>
+          </section>
+          <button id="unknown-action" type="button" data-quick-action="not-an-action">Unknown</button>
+          <div id="public-settings"></div>
+        </aside>
+      </section>
+    </div>
+    <pre id="result"></pre>
+    <script type="module">
+      import { defaultConfig } from '@4kframe/shared';
+
+      const remoteTestMode = new URLSearchParams(location.search).get('samsungRemoteTest');
+      const samsungRemoteTest = remoteTestMode !== null;
+      if (samsungRemoteTest) {
+        const userAgent = ['desktop', 'forced'].includes(remoteTestMode)
+          ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0'
+          : 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)';
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
+        document.getElementById('public-bottom-controller').classList.add('is-hidden');
+      }
+      const sent = [];
+      let fakeSocket;
+      const initialConfig = { ...defaultConfig(), zoom: 1.4, panX: 0.2, panY: -0.3 };
+
+      class FakeWebSocket {
+        static OPEN = 1;
+        readyState = FakeWebSocket.OPEN;
+        onopen = null;
+        onmessage = null;
+        onclose = null;
+        onerror = null;
+
+        constructor() {
+          fakeSocket = this;
+          queueMicrotask(() => {
+            this.onopen?.({});
+            this.onmessage?.({ data: JSON.stringify({ type: 'config', config: initialConfig }) });
+          });
+        }
+
+        send(message) {
+          sent.push(JSON.parse(message));
+        }
+
+        close() {}
+      }
+
+      globalThis.WebSocket = FakeWebSocket;
+
+      try {
+        // Browser runners can reuse origin storage between test invocations. Start from
+        // the explicit open state so collapse/expand persistence is deterministic.
+        localStorage.setItem('4kframe.publicControls.zoomPanOpen', 'true');
+        await import('/src/main.ts');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        if (samsungRemoteTest) {
+          const controller = document.getElementById('public-bottom-controller');
+          const hidden = () => controller.classList.contains('is-hidden');
+          const assert = (value, message) => { if (!value) throw new Error(message); };
+          assert(hidden(), 'Samsung overlay must start hidden');
+          const toggle = document.getElementById('public-controls-toggle');
+          const panel = document.getElementById('public-control-panel');
+          const press = (key, keyCode, target = window, repeat = false) => {
+            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat });
+            if (keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: keyCode });
+            target.dispatchEvent(event);
+            return event;
+          };
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          let pointerX = 10;
+          const movePointer = (name = 'pointermove') => {
+            const init = { bubbles: true, clientX: ++pointerX, clientY: 50 };
+            window.dispatchEvent(name === 'mousemove' ? new MouseEvent(name, init) : new PointerEvent(name, { ...init, pointerType: 'mouse' }));
+          };
+          // No special TV evidence has arrived yet: test the first two real
+          // key presses at a generic desktop UA and verify no navigation.
+          const freshZoomStart = sent.length;
+          press('ArrowUp', 38);
+          press('ArrowDown', 40);
+          const firstZoomCommands = sent.slice(freshZoomStart).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+          assert(firstZoomCommands.length === 2
+            && firstZoomCommands.every((message) => message.type === 'publicConfig')
+            && Math.abs(firstZoomCommands[0].patch.zoom - 1.6) < 0.0001
+            && Math.abs(firstZoomCommands[1].patch.zoom - 1.2) < 0.0001
+            && hidden(), 'First Up/Down must zoom without device detection: ' + JSON.stringify(firstZoomCommands));
+
+          // A generic-UA TV must not remap dedicated desktop skip keys until a
+          // distinctive Tizen code arrives or the player URL selects the profile.
+          if (remoteTestMode === 'desktop') {
+            const before = sent.length;
+            press('MediaPlayPause', 179);
+            press('MediaTrackNext', 176);
+            press('MediaTrackPrevious', 177);
+            const commands = sent.slice(before).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
+            assert(JSON.stringify(commands.map((message) => message.type)) === JSON.stringify(['pause', 'next', 'previous']),
+              'Standard media keys must not activate Samsung mapping before Tizen evidence');
+          }
+          if (remoteTestMode === 'forced') {
+            const start = sent.length;
+            press('MediaTrackNext', 176);
+            press('MediaTrackPrevious', 177);
+            const skipCommands = sent.slice(start).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+            assert(skipCommands.length === 2
+              && skipCommands.every((message) => message.type === 'publicConfig')
+              && Math.abs(skipCommands[0].patch.zoom - 1.6) < 0.0001
+              && Math.abs(skipCommands[1].patch.zoom - 1.2) < 0.0001
+              && hidden(), 'Explicit Samsung URL must map standard skip events before any Tizen evidence');
+          }
+          // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
+          for (const [key, code] of [
+            ['ArrowRight'], ['ArrowDown'], ['Unidentified', 10252],
+            ['MediaTrackNext'], ['MediaTrackPrevious'], ['ChannelDown'], ['ChannelUp'],
+            ['MediaFastForward'], ['Enter'],
+          ]) {
+            press(key, code);
+            assert(hidden(), 'Remote key revealed overlay: ' + key);
+          }
+          window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' }));
+          toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+          assert(hidden(), 'Remote press/focus emulation revealed overlay');
+          assert(sent.some((message) => message.type === 'pause'), 'Play/pause command was lost');
+          assert(sent.some((message) => message.type === 'next'), 'Next command was lost');
+          assert(sent.some((message) => message.type === 'previous'), 'Previous command was lost');
+          assert(sent.some((message) => message.type === 'publicConfig' && 'panX' in message.patch), 'Pan command was lost');
+
+          fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
+          const countType = (type) => sent.filter((message) => message.type === type).length;
+          await wait(500);
+          // Pointer emulation may happen just BEFORE or just AFTER keydown.
+          movePointer();
+          press('ArrowRight');
+          movePointer('mousemove');
+          await wait(150);
+          assert(hidden(), 'Pointer events surrounding a remote key must not reopen or flash the overlay');
+          window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+          movePointer();
+          await wait(150);
+          assert(hidden(), 'Remote key release must also suppress pointer emulation');
+          for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ChannelDown', 'next'], ['ChannelUp', 'previous']]) {
+            await wait(500);
+            movePointer('mousemove');
+            await wait(150);
+            assert(!hidden(), 'Genuine Samsung pointer movement should reveal controls');
+            // Accidental focus must not turn the media navigation arrows into menu arrows.
+            toggle.focus();
+            const count = countType(type);
+            press(key, undefined, toggle);
+            assert(hidden(), key + ' should dismiss the pointer-opened overlay');
+            assert(countType(type) === count + 1, key + ' should navigate exactly once');
+            movePointer();
+            await wait(150);
+            assert(hidden(), 'Synthetic pointer movement must not undo the dismissal');
+            assert(controller.hasAttribute('inert'), 'Hidden controls must not accept focus or clicks');
+          }
+
+          // Match the pictured TV remote: top skip/Up zooms in, bottom
+          // skip/Down zooms out, and neither switches media or opens the overlay.
+          const syncZoom = (zoom, panX = 0, panY = 0) =>
+            fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom, panX, panY } }) });
+          const assertZoomPress = (key, code, initial, expected, target = window) => {
+            syncZoom(initial, 0.2, -0.3);
+            const before = sent.length;
+            const event = press(key, code, target);
+            const commands = sent.slice(before).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
+            assert(commands.length === 1 && commands[0].type === 'publicConfig'
+              && Math.abs(commands[0].patch.zoom - expected) < 0.0001, key + ' must emit exactly one correct zoom command: ' + JSON.stringify(commands));
+            assert(event.defaultPrevented && hidden(), key + ' must keep playback unobstructed');
+            if (expected === 1) {
+              assert(commands[0].patch.panX === 0 && commands[0].patch.panY === 0, 'Zooming out to 1x must reset pan');
+            }
+          };
+          for (const [key, code, initial, expected] of [
+            ['Unidentified', 10233, 1, 1.2],
+            ['Unidentified', 10232, 1.2, 1],
+            ['MediaTrackNext', undefined, 1.4, 1.6],
+            ['MediaTrackPrevious', undefined, 1.4, 1.2],
+            ['ArrowUp', 38, 1.6, 1.8],
+            ['ArrowDown', 40, 1.8, 1.6],
+            ['PageUp', 33, 1.4, 1.6],
+            ['PageDown', 34, 1.4, 1.2],
+            ['ArrowUp', 38, 2.9, 3],
+            ['ArrowDown', 40, 1, 1],
+          ]) assertZoomPress(key, code, initial, expected);
+          movePointer();
+          await wait(150);
+          assert(hidden(), 'Zoom key must also suppress synthetic pointer movement');
+          syncZoom(1.4);
+          await wait(500);
+          movePointer();
+          await wait(150);
+          assert(!hidden(), 'Pointer must remain able to reveal controls');
+          const back = press('Enter', 10009);
+          assert(back.defaultPrevented && !hidden() && panel.hidden, 'Samsung Return must enter the compact remote even when pointer-opened');
+          assert(document.activeElement === toggle, 'Return must focus an available control');
+          press('Unidentified', 10009, toggle, true);
+          assert(!hidden(), 'Held Return must not immediately close the remote');
+          press('ArrowRight', undefined, toggle);
+          const menuZoomCount = countType('publicConfig');
+          press('ArrowDown', 40, toggle);
+          assert(!hidden() && countType('publicConfig') === menuZoomCount, 'Menu Down must navigate controls, not zoom');
+          toggle.click();
+          assert(!panel.hidden, 'Expanded settings remain accessible');
+          press('Escape', undefined, toggle);
+          assert(!hidden() && panel.hidden, 'Back must collapse expanded controls first');
+          press('Unidentified', 10009, toggle);
+          assert(hidden() && document.activeElement !== toggle, 'Back must dismiss compact controls and drop focus');
+
+          press('BrowserBack');
+          assert(!hidden(), 'Named Back key must also reopen controls');
+          assertZoomPress('Unidentified', 10233, 1.4, 1.6, toggle);
+          press('BrowserBack');
+          assert(!hidden(), 'Return must reopen the menu after zoom');
+          const nextCount = countType('next');
+          press('ChannelDown', 428, toggle);
+          assert(hidden() && countType('next') === nextCount + 1, 'ChannelDown must still advance media even with control focus');
+          await wait(500);
+          window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+          assert(!hidden(), 'Explicit touch should reveal the overlay');
+          press('MediaPlayPause');
+          assert(hidden(), 'Playback should dismiss the overlay again');
+          document.getElementById('result').textContent = JSON.stringify({ passed: true, sent });
+          document.title = 'PASS';
+        } else {
+        const actionIds = [
+          'public-zoom-in',
+          'public-zoom-out',
+          'public-pan-up',
+          'public-pan-down',
+          'public-pan-left',
+          'public-pan-right',
+        ];
+        const zoomPanToggle = document.getElementById('public-zoom-pan-toggle');
+        const zoomPanBody = document.getElementById('public-zoom-pan-body');
+        zoomPanToggle.click();
+        const collapsed = zoomPanToggle.getAttribute('aria-expanded') === 'false'
+          && zoomPanBody.hidden
+          && zoomPanBody.getAttribute('aria-hidden') === 'true'
+          && localStorage.getItem('4kframe.publicControls.zoomPanOpen') === 'false';
+        zoomPanToggle.click();
+        const expanded = zoomPanToggle.getAttribute('aria-expanded') === 'true'
+          && !zoomPanBody.hidden
+          && !zoomPanBody.hasAttribute('aria-hidden')
+          && localStorage.getItem('4kframe.publicControls.zoomPanOpen') === 'true';
+        actionIds.forEach((id) => document.getElementById(id).click());
+        const countBeforeUnknown = sent.length;
+        document.getElementById('unknown-action').click();
+
+        const normalize = (messages) => messages.map((message) => ({
+          ...message,
+          patch: Object.fromEntries(Object.entries(message.patch ?? {}).map(([key, value]) => [
+            key,
+            typeof value === 'number' ? Math.round(value * 1_000_000) / 1_000_000 : value,
+          ])),
+        }));
+        const expected = [
+          { type: 'publicConfig', patch: { zoom: 1.6 } },
+          { type: 'publicConfig', patch: { zoom: 1.2 } },
+          { type: 'publicConfig', patch: { panX: 0.2, panY: -0.4 } },
+          { type: 'publicConfig', patch: { panX: 0.2, panY: -0.2 } },
+          { type: 'publicConfig', patch: { panX: 0.1, panY: -0.3 } },
+          { type: 'publicConfig', patch: { panX: 0.3, panY: -0.3 } },
+        ];
+        // This test covers command emission. Zoom/pan panel disclosure state is a
+        // separate UI concern and must not make command-protocol coverage flaky.
+        const quickActionsPassed = JSON.stringify(normalize(sent.filter((message) => message.type === 'publicConfig'))) === JSON.stringify(expected)
+          && sent.length === countBeforeUnknown;
+
+        // Exercise the actual window handler (not merely its pure key resolver).
+        // Ordinary media keys must remain transport actions, including after
+        // Play/Pause and repeated media input have set the generic remote flag.
+        // Up/Down are intentionally the player-wide zoom shortcut.
+        fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
+        const desktopStart = sent.length;
+        for (const [key, keyCode] of [
+          ['MediaTrackNext', 176], ['MediaTrackPrevious', 177],
+          ['MediaPlayPause', 179], ['MediaTrackNext', 176], ['MediaTrackPrevious', 177],
+          ['ArrowUp', 38], ['ArrowDown', 40],
+        ]) {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+          Object.defineProperty(event, 'keyCode', { value: keyCode });
+          window.dispatchEvent(event);
+          window.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        }
+        const desktopCommands = sent.slice(desktopStart).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
+        const desktopPassed = JSON.stringify(desktopCommands.map((message) => message.type))
+          === JSON.stringify(['next', 'previous', 'pause', 'next', 'previous', 'publicConfig', 'publicConfig'])
+          && Math.abs(desktopCommands[5]?.patch?.zoom - 1.2) < 0.0001
+          && desktopCommands[6]?.patch?.zoom === 1;
+        const passed = quickActionsPassed && desktopPassed;
+        document.getElementById('result').textContent = JSON.stringify({ passed, quickActionsPassed, desktopPassed, desktopCommands, sent, countBeforeUnknown, collapsed, expanded });
+        document.title = passed ? 'PASS' : 'FAIL';
+        }
+      } catch (error) {
+        document.getElementById('result').textContent = String(error?.stack ?? error);
+        document.title = 'FAIL';
+      }
+    </script>
+  </body>
+</html>

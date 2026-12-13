@@ -5,23 +5,523 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>4KFrame</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-      #app { position: fixed; inset: 0; }
+      :root {
+        color-scheme: dark;
+        --display-bg: #000;
+        --display-text: #f8fafc;
+        --display-muted: #cbd5e1;
+        --display-panel: rgba(7, 10, 18, 0.88);
+        --display-panel-strong: rgba(15, 23, 42, 0.96);
+        --display-border: rgba(226, 232, 240, 0.18);
+        --display-ring: rgba(125, 211, 252, 0.95);
+        --display-primary: #38bdf8;
+        --display-shadow: 0 24px 80px rgba(0, 0, 0, 0.58);
+      }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--display-bg);
+        overflow: hidden;
+        cursor: none;
+      }
+
+      @media (min-width: 1600px) {
+        :root { font-size: clamp(16px, 0.85vw, 30px); }
+      }
+
+      #app { position: fixed; inset: 0; overflow: hidden; }
+      #gl, #video-bg, #video { touch-action:none; }
       #gl { position: absolute; inset: 0; width: 100%; height: 100%; }
-      /* Backdrop behind videos: opaque black base + optional blurred poster (blur mode). */
-      #video-bg { position: absolute; inset: 0; background-color: #000;
-        background-size: cover; background-position: center; filter: blur(28px); transform: scale(1.1);
-        opacity: 0; transition: opacity 0.6s ease; }
+      #video-bg {
+        position: absolute;
+        inset: 0;
+        background-color: #000;
+        background-size: cover;
+        background-position: center;
+        filter: blur(28px);
+        transform: scale(1.1);
+        opacity: 0;
+        transition: opacity 0.6s ease;
+      }
       #video-bg.visible { opacity: 1; }
-      video { position: absolute; inset: 0; object-fit: contain; opacity: 0; transition: opacity 0.6s ease; }
+      /* Readable-from-the-couch diagnostics, only present with ?debug=1 */
+      #zoom-badge { position: fixed; top: 4vh; left: 50%; transform: translateX(-50%); z-index: 40;
+        padding: .5em 1.1em; border-radius: 999px; background: rgba(0,0,0,.62); color: #fff;
+        font: 600 clamp(16px, 2.2vw, 34px)/1.2 system-ui, sans-serif; pointer-events: none; }
+      #zoom-badge.hidden { display: none; }
+      #debug-panel { position: fixed; top: 2vh; left: 2vw; z-index: 99; margin: 0;
+        padding: 1.2vh 1.4vw; background: rgba(0,0,0,0.82); color: #7CFC9B;
+        font: 400 1.9vh/1.45 ui-monospace, Menlo, Consolas, monospace;
+        white-space: pre; border-radius: 0.8vh; pointer-events: none; }
+      /* Repaint pump target (see the markup). It has to genuinely rasterise, so it can't
+         be display:none, visibility:hidden or opacity:0 — instead it is a 2px near-black
+         speck in the very corner of a black screen, which TV overscan eats anyway. Above
+         the overlays so nothing can occlude it. */
+      #paint-tick {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        z-index: 17;
+        width: 2px;
+        height: 2px;
+        overflow: hidden;
+        font: 2px/2px monospace;
+        color: #050505;
+        pointer-events: none;
+      }
+      video {
+        position: absolute;
+        inset: 0;
+        object-fit: contain;
+        opacity: 0;
+        transition: opacity 0.6s ease;
+      }
       video.visible { opacity: 1; }
-      .overlay { position: absolute; color: #fff; font-family: system-ui, sans-serif;
-        text-shadow: 0 2px 8px rgba(0,0,0,0.7); pointer-events: none; }
+
+      .overlay {
+        position: absolute;
+        color: #fff;
+        font-family: system-ui, sans-serif;
+        text-shadow: 0 2px 8px rgba(0,0,0,0.7);
+        pointer-events: none;
+        z-index: 16;
+      }
       #clock { top: 4vh; left: 4vw; font-size: 4vh; font-weight: 300; }
       #caption { bottom: 4vh; left: 4vw; font-size: 3vh; max-width: 60vw; }
-      #qr { bottom: 3vh; right: 3vw; width: 12vh; height: 12vh; background: #fff; padding: 1vh; border-radius: 1vh; }
+      #qr {
+        bottom: 3vh;
+        right: 3vw;
+        width: 12vh;
+        height: 12vh;
+        background: #fff;
+        padding: 1vh;
+        border-radius: 1vh;
+      }
       #qr img { width: 100%; height: 100%; display: block; }
-      #status { bottom: 3vh; left: 4vw; font-size: 2.4vh; opacity: 0.6; }
+      #status { display: none !important; }
+
+      .live-cast-layer {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #000;
+        z-index: 15;
+        display: none;
+      }
+      .live-cast-layer.visible { display: block; }
+
+      #public-controls {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        pointer-events: none;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #fff;
+      }
+      #public-controls, #public-controls * { box-sizing: border-box; }
+      #public-controls button, #public-controls input, #public-controls select { font: inherit; }
+      #public-controls button:focus-visible,
+      #public-controls input:focus-visible,
+      #public-controls select:focus-visible {
+        outline: max(3px, 0.35vmin) solid var(--display-ring);
+        outline-offset: max(3px, 0.3vmin);
+        box-shadow: 0 0 0 max(6px, 0.7vmin) rgba(14,165,233,0.22);
+      }
+
+      /* One predictable dock for the actions people use most. */
+      #public-control-dock {
+        position: absolute;
+        left: 50%;
+        bottom: max(1.1rem, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.55rem;
+        pointer-events: none;
+      }
+      #public-bottom-controller {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(3.55rem, auto));
+        align-items: stretch;
+        justify-content: center;
+        gap: 0.35rem;
+        padding: 0.45rem;
+        pointer-events: auto;
+        cursor: auto;
+        border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 1.35rem;
+        background: linear-gradient(180deg, rgba(15,23,42,0.9), rgba(3,7,18,0.82));
+        box-shadow: 0 18px 54px rgba(0,0,0,0.5);
+        backdrop-filter: blur(20px);
+        opacity: 0.98;
+        transition: opacity 220ms ease, transform 220ms ease, filter 220ms ease;
+      }
+      #public-bottom-controller.is-dim { opacity: 0.45; filter: saturate(0.85); transform: translateY(0.18rem); }
+      #public-bottom-controller.is-hidden { opacity: 0; pointer-events: none; transform: translateY(0.8rem) scale(0.97); }
+      #public-bottom-controller:focus-within { opacity: 1; filter: none; transform: none; }
+
+      #public-video-timeline {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: auto minmax(9rem, 1fr) auto;
+        gap: 0.55rem;
+        align-items: center;
+        padding: 0.12rem 0.35rem 0.08rem;
+        min-width: min(30rem, 70vw);
+        color: rgba(255,255,255,0.72);
+        font-size: 0.67rem;
+        font-variant-numeric: tabular-nums;
+      }
+      #public-video-timeline.hidden { display:none !important; }
+      #public-video-seek {
+        width: 100%;
+        min-height: 1.7rem;
+        margin: 0;
+        accent-color: var(--display-primary);
+        cursor: pointer;
+      }
+
+      .public-playback-button {
+        width: 3.55rem;
+        min-width: 3.55rem;
+        min-height: 3.55rem;
+        display: inline-flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+        padding: 0;
+        border: 1px solid rgba(255,255,255,0.14);
+        border-radius: 999px;
+        color: #fff;
+        background: rgba(255,255,255,0.07);
+        cursor: auto;
+        font-size: 1.45rem;
+        line-height: 1;
+        text-shadow: 0 1px 6px rgba(0,0,0,0.45);
+        transition: background 160ms ease, border-color 160ms ease, transform 160ms ease, opacity 160ms ease;
+      }
+      .public-playback-button::after { display: none; }
+      .public-playback-button:hover,
+      .public-playback-button:focus-visible {
+        background: rgba(255,255,255,0.18);
+        border-color: rgba(255,255,255,0.4);
+        transform: translateY(-1px);
+      }
+      .public-playback-button:disabled { opacity: 0.42; cursor: not-allowed; }
+      .public-playback-button.primary {
+        min-width: 3.9rem;
+        width: 3.9rem;
+        background: rgba(56,189,248,0.22);
+        border-color: rgba(125,211,252,0.5);
+      }
+
+      #public-controls-toggle {
+        width: 3.55rem;
+        min-width: 3.55rem;
+        min-height: 3.55rem;
+        pointer-events: auto;
+        cursor: auto;
+        border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 999px;
+        padding: 0;
+        color: rgba(255,255,255,0.88);
+        background: linear-gradient(180deg, rgba(15,23,42,0.88), rgba(3,7,18,0.8));
+        box-shadow: 0 18px 54px rgba(0,0,0,0.42);
+        backdrop-filter: blur(20px);
+        opacity: 0.92;
+        font-size: 1rem;
+        font-weight: 700;
+        letter-spacing: 0.025em;
+        transition: opacity 180ms ease, background 180ms ease, border-color 180ms ease, transform 180ms ease;
+      }
+      #public-controls-toggle::before { display: none; }
+      #public-controls-toggle.is-hidden {
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(0.8rem) scale(0.96);
+      }
+      #public-controls-toggle.is-active,
+      #public-controls-toggle:hover,
+      #public-controls-toggle:focus-visible,
+      #public-controls-toggle[aria-expanded="true"] {
+        opacity: 1;
+        color: #fff;
+        border-color: rgba(125,211,252,0.44);
+        background: linear-gradient(180deg, rgba(30,41,59,0.96), rgba(15,23,42,0.94));
+        transform: translateY(-1px);
+      }
+
+      /* Secondary controls live in one adjustments panel instead of repeating playback. */
+      #public-control-panel {
+        position: absolute;
+        left: 50%;
+        bottom: max(7.2rem, calc(env(safe-area-inset-bottom) + 7rem));
+        transform: translateX(-50%);
+        width: min(34rem, calc(100vw - 2rem));
+        max-height: min(68vh, calc(100vh - 9rem));
+        overflow: auto;
+        pointer-events: auto;
+        cursor: auto;
+        border: 1px solid rgba(255,255,255,0.14);
+        border-radius: 1.1rem;
+        background: rgba(9, 12, 18, 0.94);
+        box-shadow: var(--display-shadow);
+        backdrop-filter: blur(24px);
+        padding: 1rem;
+        scrollbar-width: thin;
+      }
+      #public-control-panel[hidden] { display: none; }
+      .public-control-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 0.9rem;
+      }
+      .public-control-title { font-size: 1rem; font-weight: 750; letter-spacing: 0.02em; }
+      .public-control-note { margin-top: 0.16rem; font-size: 0.74rem; color: rgba(255,255,255,0.58); }
+      .public-section-label {
+        margin: 0 0 0.5rem;
+        font-size: 0.7rem;
+        font-weight: 750;
+        color: rgba(255,255,255,0.58);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      #public-quick-actions { display: grid; gap: 0.65rem; margin-bottom: 0.8rem; }
+      .public-quick-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+      .public-quick-button,
+      #public-settings button {
+        min-height: 3rem;
+        border: 1px solid rgba(255,255,255,0.14);
+        border-radius: 0.85rem;
+        color: #fff;
+        background: rgba(255,255,255,0.065);
+        cursor: auto;
+      }
+      .public-quick-button {
+        padding: 0.55rem 0.48rem;
+        font-size: 0.78rem;
+        line-height: 1.15;
+        font-weight: 650;
+      }
+      .public-quick-button.is-selected,
+      .public-quick-button[aria-pressed="true"] {
+        border-color: rgba(125,211,252,0.72);
+        background: rgba(14,165,233,0.32);
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1);
+      }
+      .public-quick-button:hover,
+      .public-quick-button:focus-visible,
+      #public-settings button:hover,
+      #public-settings button:focus-visible {
+        background: rgba(255,255,255,0.16);
+        border-color: rgba(255,255,255,0.34);
+      }
+      .public-quick-button:disabled,
+      #public-settings button:disabled,
+      #public-settings input:disabled,
+      #public-settings select:disabled {
+        cursor: not-allowed;
+        opacity: 0.4;
+      }
+
+      .public-collapse {
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 0.95rem;
+        background: rgba(255,255,255,0.045);
+        overflow: hidden;
+      }
+      .public-collapse-heading { margin: 0; font-size: 0.88rem; }
+      .public-collapse-toggle {
+        width: 100%;
+        min-height: 3rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.8rem;
+        border: 0;
+        background: transparent;
+        padding: 0.75rem 0.85rem;
+        color: rgba(255,255,255,0.9);
+        cursor: auto;
+        text-align: left;
+        font-weight: 700;
+      }
+      .public-collapse-toggle:hover,
+      .public-collapse-toggle:focus-visible { background: rgba(255,255,255,0.08); }
+      .public-collapse-chevron { transition: transform 0.18s ease; }
+      .public-collapse[data-collapsed="true"] .public-collapse-chevron { transform: rotate(-90deg); }
+      .public-collapse-body { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.2s ease, opacity 0.18s ease; }
+      .public-collapse[data-collapsed="true"] .public-collapse-body { grid-template-rows: 0fr; opacity: 0; }
+      .public-collapse-body-inner { min-height: 0; overflow: hidden; padding: 0 0.75rem 0.75rem; }
+      .public-collapse[data-collapsed="true"] .public-collapse-body-inner { padding-bottom: 0; }
+      .public-zoom-pan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+
+      #public-settings {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 0.7rem;
+        margin-top: 0.85rem;
+        padding-top: 0.85rem;
+        border-top: 1px solid rgba(255,255,255,0.1);
+      }
+      #public-settings .panel {
+        border: 1px solid rgba(255,255,255,0.11);
+        border-radius: 0.95rem;
+        background: rgba(255,255,255,0.045);
+        overflow: hidden;
+      }
+      #public-settings .panel-heading { margin: 0; font-size: 0.88rem; }
+      #public-settings .panel-toggle {
+        width: 100%;
+        min-height: 3rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.8rem;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        padding: 0.75rem 0.85rem;
+        color: rgba(255,255,255,0.9);
+        text-align: left;
+        font-weight: 700;
+      }
+      #public-settings .panel-toggle:hover,
+      #public-settings .panel-toggle:focus-visible { background: rgba(255,255,255,0.08); }
+      #public-settings .panel-chevron { transition: transform 0.18s ease; }
+      #public-settings .panel[data-collapsed="true"] .panel-chevron { transform: rotate(-90deg); }
+      #public-settings .panel-body { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.2s ease, opacity 0.18s ease; }
+      #public-settings .panel[data-collapsed="true"] .panel-body { grid-template-rows: 0fr; opacity: 0; }
+      #public-settings .panel-body-inner { min-height: 0; overflow: hidden; padding: 0 0.85rem 0.85rem; }
+      #public-settings .panel[data-collapsed="true"] .panel-body-inner { padding-bottom: 0; }
+      #public-settings .panel-subheading { margin: 0.85rem 0 0.55rem; font-size: 0.8rem; color: rgba(255,255,255,0.76); }
+      #public-settings .row,
+      #public-settings .seg { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+      #public-settings .seg button { flex: 1 1 auto; padding: 0 0.62rem; font-size: 0.78rem; }
+      #public-settings button.active { background: rgba(14,165,233,0.3); border-color: rgba(125,211,252,0.62); }
+      #public-settings .field { display: grid; gap: 0.45rem; color: rgba(255,255,255,0.76); font-size: 0.8rem; }
+      #public-settings input[type="range"] { width: 100%; min-height: 2.5rem; accent-color: var(--display-primary); cursor: auto; }
+      #public-settings .muted { color: rgba(255,255,255,0.6); font-size: 0.76rem; line-height: 1.4; }
+
+      @media (min-width: 900px) {
+        #public-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+
+      @media (max-width: 700px) {
+        #public-control-dock {
+          width: calc(100vw - 0.9rem);
+          gap: 0.35rem;
+          bottom: max(0.55rem, env(safe-area-inset-bottom));
+        }
+        #public-bottom-controller {
+          flex: 1 1 auto;
+          min-width: 0;
+          width: 100%;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 0.25rem;
+          padding: 0.32rem;
+          border-radius: 1.1rem;
+        }
+        #public-video-timeline {
+          min-width: 0;
+          width: 100%;
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          padding-inline: 0.3rem;
+        }
+        .public-playback-button {
+          flex: 1 1 0;
+          min-width: 0;
+          min-height: 3.5rem;
+          padding-inline: 0.35rem;
+          border-radius: 0.82rem;
+          font-size: 1.25rem;
+        }
+        .public-playback-button.primary { min-width: 0; }
+        .public-playback-button::after { font-size: 0.6rem; }
+        #public-controls-toggle {
+          min-width: 3.5rem;
+          min-height: 3.5rem;
+          padding-inline: 0.5rem;
+          border-radius: 1.1rem;
+          font-size: 0.68rem;
+        }
+        #public-control-panel {
+          bottom: max(6.1rem, calc(env(safe-area-inset-bottom) + 5.9rem));
+          width: calc(100vw - 0.9rem);
+          max-height: min(68dvh, calc(100vh - 7.4rem));
+          border-radius: 1.2rem;
+          padding: 0.8rem;
+        }
+        .public-quick-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .public-zoom-pan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #public-bottom-controller,
+        #public-controls-toggle,
+        .public-playback-button,
+        .public-collapse-body,
+        #public-settings .panel-body { transition: none; }
+      }
+
+      /* Remote-style controls are the default, with advanced settings in the same sheet.
+         The existing idle timers still hide the entire surface. */
+      #public-control-dock {
+        width:min(30rem,calc(100vw - 1rem)); bottom:max(.5rem,env(safe-area-inset-bottom));
+      }
+      #public-controls.remote-expanded #public-control-dock { width:min(44rem,calc(100vw - 1rem)); }
+      #public-bottom-controller {
+        display:grid; width:100%; min-width:0; grid-template-columns:repeat(4,minmax(0,1fr));
+        justify-content:stretch; align-items:stretch; gap:.45rem; padding:.7rem;
+        max-height:calc(100vh - 1rem); max-height:calc(100dvh - 1rem);
+        overflow:auto; overscroll-behavior:contain; background:#101318;
+        border-radius:1.3rem; scrollbar-width:thin;
+      }
+      #public-bottom-controller.is-hidden { display:none !important; visibility:hidden !important; pointer-events:none !important; }
+      #public-bottom-controller.is-hidden * { pointer-events:none !important; }
+      .public-remote-header {
+        grid-column:1/-1; display:flex; align-items:center; gap:.4rem; min-width:0;
+        position:sticky; top:0; z-index:2; background:#101318; padding:.15rem 0;
+      }
+      .public-remote-header strong { flex:1; min-width:0; font-size:clamp(.82rem,2.7vw,1.1rem); white-space:nowrap; }
+      #public-controls-toggle,#public-remote-close,#public-remote-shortcuts button {
+        min-width:0; min-height:44px; width:auto; color:#fff; font:600 .78rem/1.15 system-ui,sans-serif;
+        padding:.35rem .55rem; background:#1a1e25; border:1px solid rgba(255,255,255,.14);
+        border-radius:.8rem; cursor:pointer; box-shadow:none; backdrop-filter:none;
+      }
+      #public-controls-toggle.is-hidden { display:none !important; visibility:hidden !important; }
+      #public-remote-close { width:44px; flex:0 0 44px; border-radius:50%; font-size:1.1rem; }
+      #public-remote-shortcuts { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; }
+      #public-remote-shortcuts button { padding:.35rem .15rem; }
+      #public-bottom-controller .public-playback-button {
+        width:100%; min-width:0; min-height:clamp(64px,19vw,82px); padding:.35rem .1rem;
+        display:flex; flex-direction:column; gap:.35rem; border-radius:1rem; background:#22262e;
+        font-size:clamp(1.2rem,5vw,1.7rem); font-variant-emoji:text; cursor:pointer; text-shadow:none;
+      }
+      #public-bottom-controller .public-playback-button::after {
+        display:block; content:attr(data-label); color:#b9c2d0; font:600 .63rem/1.15 system-ui,sans-serif; text-align:center;
+      }
+      #public-bottom-controller .public-playback-button.primary { color:#111822; background:#dce8fa; border-color:#dce8fa; }
+      #public-bottom-controller .public-playback-button.primary::after { color:#34445b; }
+      #public-bottom-repeat[aria-pressed="true"] { background:#20466d !important; border-color:#78b6ff !important; }
+      #public-video-timeline { min-width:0; width:100%; grid-template-columns:auto minmax(0,1fr) auto; padding:.2rem; }
+      #public-control-panel {
+        position:static; grid-column:1/-1; width:auto; min-width:0; max-height:none; transform:none;
+        overflow:visible; border:0; padding:.6rem 0 0; background:transparent; box-shadow:none; backdrop-filter:none;
+      }
+      #public-controls.remote-expanded #public-remote-shortcuts { display:none; }
+      @media (max-height:420px) {
+        #public-bottom-controller .public-playback-button { min-height:52px; }
+        #public-remote-shortcuts button { min-height:44px; }
+      }
       .hidden { display: none !important; }
     </style>
   </head>
@@ -29,15 +529,87 @@
     <div id="app">
       <canvas id="gl"></canvas>
       <div id="video-bg"></div>
-      <video id="video" muted playsinline></video>
+      <!-- `muted` must be present for declarative autoplay to be permitted: browsers (and
+           TV browsers especially) refuse `autoplay` without it. JS unmutes for TV audio as
+           soon as the page has user activation. preload=auto so a frame is ready to paint. -->
+      <video id="video" autoplay muted playsinline preload="auto"></video>
+      <img id="live-cast-img" class="live-cast-layer" alt="" />
+      <video id="live-cast-video" class="live-cast-layer" muted playsinline loop></video>
       <div id="clock" class="overlay hidden"></div>
       <div id="caption" class="overlay hidden"></div>
       <div id="qr" class="overlay hidden"><img alt="Scan to manage" /></div>
-      <div id="status" class="overlay">Connecting…</div>
+      <div id="status" class="overlay hidden"></div>
+      <div id="zoom-badge" class="hidden" role="status" aria-live="polite"></div>
+      <!-- Repaint pump target. Some TV browsers only put a video on the panel when the
+           page itself paints, and a slideshow parked on a video paints nothing; main.ts
+           rewrites this element's text four times a second while a video is up. -->
+      <span id="paint-tick" aria-hidden="true"></span>
+
+      <section id="public-controls" aria-label="Public slideshow controls">
+        <div id="public-control-dock">
+          <nav id="public-bottom-controller" class="is-hidden" inert aria-hidden="true" aria-label="Remote control">
+            <div class="public-remote-header">
+              <strong>Remote control</strong>
+              <button id="public-controls-toggle" type="button" aria-controls="public-control-panel" aria-expanded="false" aria-label="Expand remote controls">Expand panel</button>
+              <button id="public-remote-close" type="button" aria-label="Hide remote control">✕</button>
+            </div>
+            <div id="public-remote-shortcuts" role="group" aria-label="Quick settings">
+              <button type="button" data-remote-section="zoom">Zoom &amp; pan</button>
+              <button type="button" data-remote-section="media">Media type</button>
+              <button type="button" data-remote-section="all">All settings</button>
+            </div>
+            <div id="public-video-timeline" class="hidden" aria-label="Video timeline">
+              <span id="public-video-current">0:00</span>
+              <input id="public-video-seek" type="range" min="0" max="1000" step="1" value="0" tabindex="-1" aria-label="Video position" />
+              <span id="public-video-duration">0:00</span>
+            </div>
+            <button id="public-bottom-previous" class="public-playback-button" type="button" data-control="previous" data-label="Previous" aria-label="Previous item">⏮</button>
+            <button id="public-bottom-play-pause" class="public-playback-button primary" type="button" data-control="play-pause" data-label="Play / Pause" aria-label="Play or pause slideshow" aria-pressed="false">⏯</button>
+            <button id="public-bottom-next" class="public-playback-button" type="button" data-control="next" data-label="Next" aria-label="Next item">⏭</button>
+            <button id="public-bottom-repeat" class="public-playback-button" type="button" data-control="repeat" data-label="Repeat" aria-label="Repeat current item" aria-pressed="false" disabled>↻</button>
+        <aside id="public-control-panel" aria-label="Display adjustments" hidden>
+          <div class="public-control-header">
+            <div>
+              <div class="public-control-title">Settings</div>
+            </div>
+          </div>
+
+          <div id="public-quick-actions" aria-label="Quick display actions">
+            <div class="public-section-label">Framing</div>
+            <div class="public-quick-row">
+              <button id="public-fit-cover" class="public-quick-button" type="button" data-quick-action="fill-cover" aria-pressed="false">Fill screen</button>
+              <button id="public-fit-contain" class="public-quick-button" type="button" data-quick-action="fill-contain" aria-pressed="false">Fit photo</button>
+              <button id="public-smart-crop" class="public-quick-button" type="button" data-quick-action="smart-crop" aria-pressed="false">Smart crop</button>
+              <button id="public-reset-view" class="public-quick-button" type="button" data-quick-action="reset-view">Reset view</button>
+            </div>
+
+            <section class="public-collapse" id="public-zoom-pan-section" data-collapsed="false">
+              <h2 class="public-collapse-heading">
+                <button id="public-zoom-pan-toggle" class="public-collapse-toggle" type="button" aria-controls="public-zoom-pan-body" aria-expanded="true">
+                  <span>Zoom &amp; Pan</span>
+                  <span class="public-collapse-chevron" aria-hidden="true">▾</span>
+                </button>
+              </h2>
+              <div id="public-zoom-pan-body" class="public-collapse-body">
+                <div class="public-collapse-body-inner public-zoom-pan-grid">
+                  <button id="public-zoom-out" class="public-quick-button" type="button" data-quick-action="zoom-out">− Zoom</button>
+                  <button id="public-zoom-in" class="public-quick-button" type="button" data-quick-action="zoom-in">+ Zoom</button>
+                  <button id="public-pan-up" class="public-quick-button" type="button" data-quick-action="pan-up" aria-label="Pan up">↑ Pan</button>
+                  <button id="public-pan-down" class="public-quick-button" type="button" data-quick-action="pan-down" aria-label="Pan down">↓ Pan</button>
+                  <button id="public-pan-left" class="public-quick-button" type="button" data-quick-action="pan-left" aria-label="Pan left">← Pan</button>
+                  <button id="public-pan-right" class="public-quick-button" type="button" data-quick-action="pan-right" aria-label="Pan right">→ Pan</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div id="public-settings" aria-label="Slideshow settings"></div>
+        </aside>
+          </nav>
+        </div>
+      </section>
     </div>
-    <!-- Load the Cast receiver framework only on Chromecast/Android TV (CrKey) devices, so
-         regular TV browsers never block on an external dependency. The receiver bridge in
-         main.ts waits briefly for it to become available. -->
+
     <script>
       if (/\bCrKey\b/.test(navigator.userAgent)) {
         var s = document.createElement('script');

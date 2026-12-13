@@ -101,16 +101,39 @@ Smart Face Match is **off by default**. To opt in, set the server-side flag and 
 FRAME_ENABLE_FACE_MATCH=1
 ```
 
-When enabled, detection runs in the server's local media pipeline. Photos are analyzed after
-server-side image normalization, and videos are analyzed only from the generated poster frame
-rather than by scanning the whole video file. The app persists only app-owned metadata on each
-media item (face bounding boxes, optional local embeddings, and optional labels assigned in the
-admin UI).
+This flag alone enables local face boxes for framing. Leave `FRAME_AUTO_FACE_MATCH`
+unset to keep that mode. To enable local similarity groups, also set
+`FRAME_AUTO_FACE_MATCH=new` for new uploads and imports, or `all` to include
+existing active media. Restart the service after changing variables.
 
-Do **not** configure a detector that sends face images, embeddings, or other biometric data to
-third-party APIs unless you have explicitly decided to do so and have handled the privacy,
-consent, and compliance obligations for your deployment. The built-in default detector is a
-privacy-preserving no-op until a local detector is registered.
+**People & face matches → Scan existing media** also starts a background scan of
+unscanned files. This choice and pause state persist across restarts. Pause takes
+effect after the files in progress. Uploads have priority. Completed scans, including
+empty detections, are checkpointed in batches and again when the container stops, so
+a redeploy resumes the scan where it left off. Failed scans can be retried.
+Changing to `new` does not cancel an existing admin-requested scan.
+
+The worker uses the packaged Tiny Face Detector, 68-point landmarks and face
+recognition weights on the server CPU. `FRAME_FACE_WORKERS` (default 3, at most 8)
+sets how many files are scanned at once; each worker uses one TensorFlow thread, so
+it is roughly the number of CPU cores the scan keeps busy. An offline WASM backend is available if the
+native addon cannot load. A custom `FRAME_FACE_MODEL_DIR` needs all three models
+for matching. `FRAME_FACE_INPUT_SIZE` defaults to 416 and accepts multiples of 32
+from 128 through 608. FFmpeg samples videos every five seconds up to 30 frames
+by default, spacing samples farther apart for longer videos. Use
+`FRAME_FACE_VIDEO_INTERVAL_SEC` and `FRAME_FACE_VIDEO_MAX_SAMPLES` to tune the cost.
+The scanner falls back to a poster if a video cannot be decoded.
+
+**Privacy and retention.** The server assigns random similarity group IDs.
+No external face API is used. Face comparisons are suggestions, and names remain
+manual. Normalized boxes, timestamps, manual labels and group IDs are part of
+the catalog. The numeric face descriptors used for matching stay under
+`FRAME_DATA_DIR/face-index-v1`, outside the public media directory, API responses,
+socket events and downloadable catalog backups. Protect the volume and any full
+volume snapshots accordingly. Moving files to Trash retains the index for recovery.
+Permanent media deletion removes the associated index files. Turning matching off
+stops new comparisons and retains past results. A catalog-only restore on a new
+volume requires a scan to rebuild the private index.
 
 ## 5. Show it on a TV
 
@@ -159,6 +182,19 @@ docker compose down            # add -v to also delete the data volume (wipes me
   reachable HTTPS URL** with a trusted cert plus a registered Cast Application ID
   (`VITE_CAST_APP_ID`) — see `packaging/`. Self-signed/LAN-only won't be trusted by Chromecast.
 
+### Physical Chromecast video-audio verification
+
+CAF receiver startup and browser media-property transitions are covered by automated tests,
+but the Chromecast platform's audible-autoplay policy cannot be reproduced faithfully in
+headless Chromium. Before a Cast receiver release, verify on physical hardware that:
+
+1. With **Video Audio → Sound on**, a newly selected video starts audibly and the receiver
+   remains connected.
+2. With **Video Audio → Muted**, a newly selected video autoplays silently.
+3. Switching from **Muted** to **Sound on** while a video is active restores audio. If the
+   device rejects audible playback, the display reports that sound was blocked and playback
+   resumes after the user presses Play.
+
 ## 8. Cloud hosting (Railway / Fly.io)
 
 For remote access (not just your LAN), host the **same Docker image** on a platform that runs
@@ -166,10 +202,12 @@ a persistent container with a volume. **Vercel does not work** (serverless — n
 no long-lived WebSocket server, no ffmpeg).
 
 > 🔒 **Set `FRAME_ADMIN_PASSWORD` first** — a public URL is open to anyone otherwise.
-> With the password set, displays can still connect to `/ws` and receive live events without
-> a login, but unauthenticated WebSocket clients cannot send slideshow/config/cast controls.
-> These platforms terminate TLS at their edge and forward HTTP to the container, so set
-> `FRAME_DISABLE_HTTPS=1` (the public URL is still `https://`, and `wss://` works).
+> With the password set, browsers/TVs must log in before they can load `/api/current`,
+> `/api/qr`, or raw media under `/photos/`. Displays can still connect to `/ws` and receive
+> live events without a login, but unauthenticated WebSocket clients cannot send admin-only
+> slideshow/config/cast controls. These platforms terminate TLS at their edge and forward
+> HTTP to the container, so set `FRAME_DISABLE_HTTPS=1` (the public URL is still `https://`,
+> and `wss://` works).
 
 **Fly.io** — a [`fly.toml`](fly.toml) is included:
 ```bash
@@ -198,7 +236,9 @@ server serves both web UIs. In the dashboard, configure the remaining service li
   | --- | --- | --- | --- |
   | `FRAME_DISABLE_HTTPS` | `1` | Yes | Railway terminates public HTTPS and forwards HTTP to the container. |
   | `FRAME_ADMIN_PASSWORD` | a strong password | Yes for public Railway apps | Use the literal password only; do not append `${{...}}` or reference itself. |
-  | `FRAME_ENABLE_FACE_MATCH` | `1` | Optional | Enables the Smart Face Match pipeline; the built-in detector is a no-op until a local detector is registered. |
+  | `FRAME_ENABLE_FACE_MATCH` | `1` | Optional | Enables local face boxes for framing. |
+  | `FRAME_AUTO_FACE_MATCH` | `new` or `all` | Optional | Also compare faces across files on this server. |
+  | `FRAME_FACE_WORKERS` | `1` to `8` (default `3`) | Optional | Files scanned at once. Raise it on a large plan to finish a library scan sooner. |
   | `GOOGLE_CLIENT_ID` | Google OAuth client ID | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real ID. |
   | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | Optional | Only needed for Google Photos import. Leave blank/remove until you have the real secret. |
   | `GOOGLE_REDIRECT_URI` | `https://<your>.up.railway.app/api/google/callback` | Optional | Required only when Google Photos import is enabled; include `https://` and `/api/google/callback`. |

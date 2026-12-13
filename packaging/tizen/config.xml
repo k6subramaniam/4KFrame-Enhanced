@@ -15,5 +15,13 @@
   <tizen:application id="4kframe.enhanced" package="4kframeenh" required_version="6.0" />
   <tizen:profile name="tv" />
   <tizen:setting screen-orientation="landscape" background-support="enable" />
+  <!--
+    Required for the remote's ⏯ / ⏮ / ⏭ / ⏪ / ⏩ and Ch▲▼ buttons. Samsung does not deliver
+    those keys to an app at all until it claims them by name with
+    tizen.tvinputdevice.registerKey(), and that call throws without this privilege. The
+    display calls it on startup (display/src/remoteKeys.ts, registerTizenMediaKeys). The
+    D-pad, Enter and Return arrive either way and need nothing here.
+  -->
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice" />
   <access origin="*" subdomains="true" />
 </widget>
