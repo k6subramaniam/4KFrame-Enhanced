@@ -16,3 +16,12 @@ export function zoomBadgeText(previous: number | undefined, next: number): strin
   if (previous === undefined || !Number.isFinite(next) || Math.abs(previous - next) < 0.001) return '';
   return 'Zoom ' + Math.round(next * 100) + '%';
 }
+
+/** Shown the moment a zoom key is pressed, so a press at the limit still gets an answer. */
+export function zoomKeyText(current: number, next: number, min: number, max: number): string {
+  const label = 'Zoom ' + Math.round(next * 100) + '%';
+  if (Math.abs(current - next) >= 0.001) return label;
+  if (next >= max - 0.001) return label + ' · maximum';
+  if (next <= min + 0.001) return label + ' · minimum';
+  return label;
+}

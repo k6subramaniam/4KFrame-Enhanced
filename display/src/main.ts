@@ -29,7 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { manualFramingActive, zoomBadgeText } from './framing.js';
+import { manualFramingActive, zoomBadgeText, zoomKeyText } from './framing.js';
 import { describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
@@ -1080,6 +1080,8 @@ function adjustConfig(patch: Partial<FrameConfig>): void {
 
 function setZoom(zoom: number): void {
   const z = clampN(zoom, MIN_ZOOM, MAX_ZOOM);
+  // Answer every zoom press on screen at once, including at 100% or 300%, where nothing changes.
+  showZoomBadge(zoomKeyText(clampN(config.zoom, MIN_ZOOM, MAX_ZOOM), z <= MIN_ZOOM + 0.001 ? MIN_ZOOM : z, MIN_ZOOM, MAX_ZOOM));
   adjustConfig(z <= MIN_ZOOM + 0.001 ? { zoom: MIN_ZOOM, panX: 0, panY: 0 } : { zoom: z });
 }
 

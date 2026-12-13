@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/framing.ts', import.meta.url), 'ut
 const { outputText: code } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { manualFramingActive, zoomBadgeText } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { manualFramingActive, zoomBadgeText, zoomKeyText } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('ambient motion pauses while the view is zoomed or panned by hand', () => {
   assert.equal(manualFramingActive({ zoom: 1, panX: 0, panY: 0 }), false);
@@ -22,4 +22,11 @@ test('the zoom badge appears only when the zoom level changes', () => {
   assert.equal(zoomBadgeText(1, 1.2), 'Zoom 120%');
   assert.equal(zoomBadgeText(1.4, 1.2), 'Zoom 120%');
   assert.equal(zoomBadgeText(1.2, 1), 'Zoom 100%');
+});
+
+test('a zoom press always gets an answer, even at the limits', () => {
+  assert.equal(zoomKeyText(1, 1.2, 1, 3), 'Zoom 120%');
+  assert.equal(zoomKeyText(3, 3, 1, 3), 'Zoom 300% · maximum');
+  assert.equal(zoomKeyText(1, 1, 1, 3), 'Zoom 100% · minimum');
+  assert.equal(zoomKeyText(1.4, 1.2, 1, 3), 'Zoom 120%');
 });
