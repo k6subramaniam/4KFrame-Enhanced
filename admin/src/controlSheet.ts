@@ -54,14 +54,17 @@ function installNavigation(doc: Document | null, sheet: HTMLElement | null) {
 
   let launcher = doc.getElementById('controls-launcher') as HTMLButtonElement | null;
   const library = doc.getElementById('media-filter-panel');
-  if (!launcher && library) {
+  // Prefer the add-media row so Upload, Live Cast and settings share one line on phones.
+  const actionRow = doc.getElementById('add-media');
+  if (!launcher && (actionRow || library)) {
     launcher = doc.createElement('button');
     launcher.id = 'controls-launcher';
     launcher.type = 'button';
     launcher.setAttribute('aria-controls', sheet.id);
     launcher.setAttribute('aria-expanded', 'false');
-    launcher.innerHTML = '<span><strong>Zoom & all controls</strong><small>Zoom, pan, rotation, speed and audio</small></span><span aria-hidden="true">↗</span>';
-    library.before(launcher);
+    launcher.innerHTML = '<span><strong>Zoom & settings</strong><small>Zoom, pan, rotation, speed and audio</small></span><span aria-hidden="true">↗</span>';
+    if (actionRow) actionRow.append(launcher);
+    else library?.before(launcher);
   }
   return { resize, shortcuts, launcher };
 }

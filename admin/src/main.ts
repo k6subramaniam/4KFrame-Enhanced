@@ -600,11 +600,16 @@ function syncActivityDock(): void {
   const ranges = ACTIVITY_RANGES.flat().filter((key) => mediaFilters[key] !== undefined);
   const preset = !ranges.length ? 'all' : ranges.length === 1 && mediaFilters[ranges[0]] === 0
     ? ({ maxViews: 'unviewed', maxClicks: 'unclicked', maxSelections: 'unselected' } as Record<string, string>)[ranges[0]] : '';
+  let presetLabel = '';
   document.querySelectorAll<HTMLButtonElement>('[data-activity-preset]').forEach((button) => {
     const active = !nowPlayingOnly && button.dataset.activityPreset === preset;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
+    if (active) presetLabel = button.textContent?.trim() ?? '';
   });
+  // The activity filters are folded away, so their summary line says which one is on.
+  const activityLabel = document.getElementById('activity-filter-label');
+  if (activityLabel) activityLabel.textContent = nowPlayingOnly ? 'Now playing' : presetLabel || 'Custom counts';
 }
 
 async function activateMedia(item: MediaItem, action: 'cast' | 'view'): Promise<void> {
@@ -648,7 +653,7 @@ function renderGrid(): void {
     empty.id = 'grid-empty';
     empty.textContent = nowPlayingOnly ? 'Nothing is playing on TV.' : items.length
       ? 'No media matches the current filters. Adjust them or use Reset filters above.'
-      : 'No photos or videos yet — drag some in, or use browse above to add your first.';
+      : 'No photos or videos yet — drag some in, or use Upload (browse) above to add your first.';
     grid.appendChild(empty);
     renderBulkToolbar();
     return;
@@ -691,7 +696,13 @@ function renderGrid(): void {
       `<span class="tile-on-tv" ${playing ? '' : 'hidden'}>On TV</span>` +
       `<div class="tile-activity" data-activity-counts>${activityBadges(item)}</div>` +
       '<div class="tile-actions"><button type="button" class="play-now">Play on TV</button><button type="button" class="preview-now">Preview</button></div></div>';
-    tile.addEventListener('click', () => selectionMode ? toggleSelection(item.id) : onTileClick(item));
+    tile.addEventListener('click', (event) => {
+      if (selectionMode) { toggleSelection(item.id); return; }
+      // Only the picture carries the mode's action (cast, open or delete). A tap on the name,
+      // counts or the gaps around the buttons below used to cast to the TV by accident.
+      if (!(event.target as Element | null)?.closest('.tile-visual')) return;
+      void onTileClick(item);
+    });
     // Keyboard parity with pointer input: Enter performs the current mode's action
     // (cast/view/delete), Space selects. Previously both only selected, so a keyboard
     // user could never actually cast or delete anything.
@@ -952,7 +963,9 @@ function wireMediaFilters(): void {
     trashDates = { dateField: mediaFilters.dateField, startDate: mediaFilters.startDate, endDate: mediaFilters.endDate };
     trashCalendar.set(trashDates);
     resetTrashResults();
-    document.getElementById('trash-panel')?.scrollIntoView({ block: 'start' });
+    const trashPanel = document.getElementById('trash-panel') as HTMLDetailsElement | null;
+    if (trashPanel) trashPanel.open = true;
+    trashPanel?.scrollIntoView({ block: 'start' });
   });
   document.getElementById('media-results')?.addEventListener('click', showResults);
   document.getElementById('return-to-library')?.addEventListener('click', () => {
@@ -1888,7 +1901,7 @@ function syncTransformToolbar(): void {
   select.setAttribute('aria-pressed', String(selectionMode));
   select.textContent = selectionMode ? 'Done selecting' : 'Select';
   const count = document.getElementById('media-selection-count');
-  if (count) count.textContent = selectionMode ? `${selectedMediaIds.size} selected` : 'Current item';
+  if (count) count.textContent = selectionMode ? `Applies to ${selectedMediaIds.size} selected` : 'Applies to the item on TV';
 }
 
 async function applyMediaTransform(action: 'left' | 'right' | 'horizontal' | 'vertical'): Promise<void> {
@@ -1919,7 +1932,19 @@ function wireMediaTransforms(): void {
   for (const [id, action] of [
     ['media-rotate-left', 'left'], ['media-rotate-right', 'right'],
     ['media-flip-horizontal', 'horizontal'], ['media-flip-vertical', 'vertical'],
-  ] as const) document.getElementById(id)?.addEventListener('click', () => { applyMediaTransform(action).catch(console.error); });
+  ] as const) document.getElementById(id)?.addEventListener('click', () => {
+    applyMediaTransform(action).catch((err) => toast(`Could not rotate or flip: ${(err as Error).message}`, { error: true }));
+  });
+  // Rotate and flip stay folded away until asked for: without a selection they change the
+  // item on the TV, so a stray tap above the grid should not reach them.
+  const tools = document.getElementById('media-transform-tools');
+  const orientToggle = document.getElementById('media-orient-toggle');
+  orientToggle?.addEventListener('click', () => {
+    const open = !tools?.classList.contains('orient-open');
+    tools?.classList.toggle('orient-open', open);
+    orientToggle.setAttribute('aria-expanded', String(open));
+    orientToggle.textContent = open ? 'Hide rotate / flip' : 'Rotate / flip…';
+  });
   syncTransformToolbar();
 }
 

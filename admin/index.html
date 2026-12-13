@@ -337,22 +337,24 @@
             <div id="ops-jobs-value" class="ops-card-value">—</div>
           </div>
         </div>
-        <div class="activity-overview" aria-label="Lifetime recorded media activity">
-          <div><strong id="activity-total-views">0</strong><span>Photo views</span></div>
-          <div><strong id="activity-total-plays">0</strong><span>Video plays</span></div>
-          <div><strong id="activity-total-clicks">0</strong><span>Clicks</span></div>
-          <div><strong id="activity-total-selections">0</strong><span>Selections</span></div>
-        </div>
-        <div class="ops-now">
-          <img id="ops-now-thumb" alt="" hidden />
-          <div id="ops-now-placeholder" style="width:54px;height:42px;border-radius:.55rem;background:#05070b;display:grid;place-items:center;color:var(--muted)">—</div>
-          <div class="ops-now-copy">
-            <strong id="ops-now-title">Nothing playing</strong>
-            <span id="ops-now-meta">Waiting for frame state</span>
-          </div>
-        </div>
         <details id="ops-details">
-          <summary>Storage, processing & backup</summary>
+          <summary>More status, storage &amp; backup</summary>
+          <!-- Lifetime counts and the now-playing card were always open above the library,
+               pushing it down most of a phone screen; the dock already shows what is on TV. -->
+          <div class="activity-overview" aria-label="Lifetime recorded media activity">
+            <div><strong id="activity-total-views">0</strong><span>Photo views</span></div>
+            <div><strong id="activity-total-plays">0</strong><span>Video plays</span></div>
+            <div><strong id="activity-total-clicks">0</strong><span>Clicks</span></div>
+            <div><strong id="activity-total-selections">0</strong><span>Selections</span></div>
+          </div>
+          <div class="ops-now">
+            <img id="ops-now-thumb" alt="" hidden />
+            <div id="ops-now-placeholder" style="width:54px;height:42px;border-radius:.55rem;background:#05070b;display:grid;place-items:center;color:var(--muted)">—</div>
+            <div class="ops-now-copy">
+              <strong id="ops-now-title">Nothing playing</strong>
+              <span id="ops-now-meta">Waiting for frame state</span>
+            </div>
+          </div>
           <div class="ops-detail-grid">
             <section class="ops-section">
               <h3>Largest media</h3>
@@ -378,13 +380,16 @@
           </div>
         </details>
       </section>
-      <div id="drop">Drag &amp; drop photos or videos here, or
-        <label style="color:var(--accent);cursor:pointer">browse<input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
+      <!-- On phones the drop zone, Live Cast and the settings launcher share one row of
+           buttons instead of three stacked blocks. controlSheet.ts adds the launcher here. -->
+      <div id="add-media" role="group" aria-label="Add media and open settings">
+      <div id="drop"><span class="drop-long">Drag &amp; drop photos or videos here, or </span>
+        <label class="drop-browse"><span class="drop-browse-text">browse</span><span class="drop-upload-text">⬆ Upload</span><input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
       </div>
       <section id="live-cast" aria-label="Live cast">
         <div class="row">
           <button id="live-cast-btn" type="button">📷 Live Cast</button>
-          <span class="muted">Show a photo or short clip on the frame now — not saved to the library.</span>
+          <span class="muted live-cast-help">Show a photo or short clip on the frame now — not saved to the library.</span>
           <!-- No `capture` attribute: it would force the camera and hide the gallery,
                so an already-taken photo could not be chosen. -->
           <input id="live-cast-file" type="file" accept="image/*,video/*" hidden />
@@ -394,6 +399,7 @@
           <button id="live-cast-stop" type="button">Stop</button>
         </div>
       </section>
+      </div>
 
       <div id="controls-backdrop" aria-hidden="true"></div>
       <section id="control-sheet" role="dialog" aria-modal="true" aria-label="Frame controls" aria-hidden="true" hidden inert>
@@ -413,12 +419,14 @@
           <button id="pb-loop" title="Loop the current item" aria-label="Loop the current item" aria-pressed="false">🔁</button>
         </div>
         <section id="remote-framing" aria-label="Direct TV zoom and pan">
-          <div class="remote-framing-head"><strong>Frame position</strong><small>Hold to adjust</small></div>
+          <!-- Reset sits apart from the arrow pad: in the pad's centre it was hit whenever a
+               thumb slid off an arrow, and it snaps the TV back to full frame. -->
+          <div class="remote-framing-head"><strong>Frame position</strong><small>Hold to adjust</small><button type="button" class="remote-framing-reset" data-remote-crop-action="reset" aria-label="Reset zoom and pan to center" disabled>◎ Reset</button></div>
           <div class="remote-framing-body">
             <div class="remote-pan-keys" role="group" aria-label="Up and down zoom, left and right pan">
               <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in (up arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
               <button type="button" data-remote-crop-action="pan-left" aria-label="Pan left" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-              <button type="button" data-remote-crop-action="reset" aria-label="Reset zoom and pan to center" disabled><span>◎</span><small>Reset</small></button>
+              <span class="remote-pan-center" aria-hidden="true"></span>
               <button type="button" data-remote-crop-action="pan-right" aria-label="Pan right" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
               <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out (down arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
             </div>
@@ -527,10 +535,10 @@
               </select>
             </label>
           </div>
-          <div class="activity-heading">
-            <h3>Activity</h3>
-            <button type="button" id="activity-now" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v13H3zM8 21h8"/></svg>Now playing</button>
-          </div>
+          <!-- Activity shortcuts and count ranges fold into one row; the summary shows which
+               activity filter is on so nothing is hidden silently. -->
+          <details id="activity-filters" class="activity-details">
+          <summary>Activity <span id="activity-filter-label">Any count</span></summary>
           <div class="activity-shortcuts" role="group" aria-label="Quick activity filters">
             <button type="button" data-activity-preset="all">Any count</button>
             <button type="button" data-activity-preset="unviewed" title="Never viewed or played" aria-label="Never viewed or played">Never viewed</button>
@@ -558,6 +566,7 @@
               <span id="activity-filter-error" role="alert"></span>
             </form>
             <p class="muted activity-help">Views include video plays on TV. Clicks count previews and play requests. Selections count each time you add an item to a selection.</p>
+          </details>
           </details>
           <details class="activity-details" id="size-filters">
             <summary>File size <span id="size-filter-label">Any size</span></summary>
@@ -635,6 +644,7 @@
           </details>
           <div class="activity-result-row">
             <span class="muted" id="media-filter-summary" role="status">All media</span>
+            <button type="button" id="activity-now" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v13H3zM8 21h8"/></svg>Now playing</button>
             <button id="media-results" type="button" aria-controls="grid">View results<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></button>
             <button id="activity-update" type="button" hidden>Activity changed · update results</button>
           </div>
@@ -682,8 +692,11 @@
       </details>
       <p class="muted" id="hint">Cast mode: click a photo to show it on the frame.</p>
       <button id="return-to-library" type="button" hidden>← Back to results</button>
+      <!-- Rotate and flip change the TV's current item when nothing is selected, so they stay
+           folded behind one toggle instead of sitting right above the grid. -->
       <div id="media-transform-tools" class="row" role="toolbar" aria-label="Media orientation controls">
         <button id="media-select" type="button" aria-label="Toggle media selection mode">Select</button>
+        <button id="media-orient-toggle" type="button" aria-expanded="false" aria-controls="media-transform-tools">Rotate / flip…</button>
         <button id="media-rotate-left" type="button" aria-label="Rotate selected media left 90 degrees">↶ Rotate left</button>
         <button id="media-rotate-right" type="button" aria-label="Rotate selected media right 90 degrees">↷ Rotate right</button>
         <button id="media-flip-horizontal" type="button" aria-label="Flip selected media horizontally">↔ Flip horizontal</button>
@@ -694,19 +707,19 @@
         <span id="selection-count" aria-live="polite">0 selected</span>
         <button id="select-visible" type="button">Select all matching</button>
         <button id="clear-selection" type="button">Clear</button>
-        <button id="bulk-delete" type="button" data-requires-selection disabled>Delete selected</button>
         <button id="bulk-favorite" type="button" data-requires-selection disabled>★ Save to Favorites</button>
         <button id="bulk-unfavorite" type="button" data-requires-selection disabled>Remove from Favorites</button>
         <button id="bulk-play" type="button" data-requires-selection disabled>Play selected in sequence</button>
+        <!-- Delete comes last and stands apart so it is never the button next to Favorites. -->
+        <button id="bulk-delete" type="button" data-requires-selection disabled>Move selected to Trash…</button>
       </div>
       <div id="grid" tabindex="-1" class="grid"></div>
       <button id="media-load-more" type="button" hidden>Show more</button>
-      <section class="panel" id="trash-panel" aria-label="Trash">
+      <!-- Trash is closed until asked for (Open Trash also opens it); its permanent actions no
+           longer sit at the bottom of every scroll through the library. -->
+      <details class="panel activity-details" id="trash-panel">
+        <summary>Trash <span class="muted" id="trash-summary">0 items · retained 30 days</span></summary>
         <div class="library-panel-content">
-          <div class="library-panel-head">
-            <h2>Trash</h2>
-            <span class="muted" id="trash-summary">0 items · retained 30 days</span>
-          </div>
           <div class="library-filters">
             <label class="field">Date based on
               <select id="trash-date-field">
@@ -737,7 +750,7 @@
           <div id="trash-grid" class="grid"></div>
           <button type="button" id="trash-more" hidden>Show more</button>
         </div>
-      </section>
+      </details>
     </main>
     <dialog id="date-review" aria-labelledby="review-heading" aria-describedby="review-scope review-warning">
       <h2 id="review-heading"></h2>

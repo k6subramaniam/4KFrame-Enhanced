@@ -30,7 +30,9 @@ import { toast } from './toast.js';
 
 const SETTINGS_PANEL_STATE_KEY = '4kframe.settings.panels';
 const MOBILE_PANEL_QUERY = '(max-width: 700px)';
-const MOBILE_DEFAULT_COLLAPSED = new Set(['qr-code', 'storage', 'google-photos']);
+// On a phone every open panel is another screen of scrolling, so only the framing panels
+// start open there. A panel the user has opened or closed keeps their choice.
+const MOBILE_DEFAULT_OPEN = new Set(['scaling', 'zoom-pan']);
 
 type PanelState = Record<string, boolean>;
 
@@ -54,7 +56,7 @@ function savePanelState(state: PanelState): void {
 function isPanelOpen(id: string, state: PanelState): boolean {
   if (typeof state[id] === 'boolean') return state[id];
   const mobile = window.matchMedia?.(MOBILE_PANEL_QUERY).matches ?? false;
-  return !(mobile && MOBILE_DEFAULT_COLLAPSED.has(id));
+  return !mobile || MOBILE_DEFAULT_OPEN.has(id);
 }
 
 function retentionLabel(days: number): string {

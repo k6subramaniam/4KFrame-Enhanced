@@ -43,3 +43,13 @@ test('double-tap zoom behavior uses shared tap zoom rules for crop previews', ()
     maxPointerCount: 1,
   }, 1, 3), { zoom: 2 });
 });
+
+test('the crop preview starts locked so scrolling across it never pans the TV', () => {
+  const html = renderCropPreview(item, { zoom: 1, panX: 0, panY: 0 });
+  assert.match(html, /data-crop-frame data-locked="true"/);
+  assert.match(html, /data-crop-unlock/);
+  assert.match(html, /data-crop-lock[^>]*hidden/);
+  // Reset is the last control, set apart from the zoom and pan buttons.
+  const actions = [...html.matchAll(/data-crop-action="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(actions.at(-1), 'reset');
+});

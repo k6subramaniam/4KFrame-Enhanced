@@ -78,21 +78,23 @@ export function renderCropPreview(item: MediaItem | undefined, config: CropPrevi
     ? `<video class="crop-preview-media" data-crop-media src="/photos/${item.file}" muted loop autoplay playsinline></video>`
     : `<img class="crop-preview-media" data-crop-media src="${thumbUrl(item)}" alt="Current media crop preview" />`;
   return `<div class="crop-preview" data-crop-preview data-media-width="${item.width}" data-media-height="${item.height}" data-fill-mode="${fillMode}" data-zoom="${zoom}" data-pan-x="${panX}" data-pan-y="${panY}" style="--crop-aspect:${ratio}">
-    <div class="crop-preview-frame" data-crop-frame tabindex="0" role="group" aria-label="Crop preview. Arrow keys pan, plus and minus zoom, 0 resets. Drag, pinch or double tap also work.">
+    <div class="crop-preview-frame" data-crop-frame data-locked="true" tabindex="0" role="group" aria-label="Crop preview. Arrow keys pan, plus and minus zoom, 0 resets. Unlock it to drag, pinch or double tap.">
       <img class="crop-preview-bg" src="${thumbUrl(item)}" alt="" aria-hidden="true"${fillMode === 'blur' ? '' : ' hidden'} />
       ${media}
       <div class="crop-preview-mask" aria-hidden="true"></div>
+      <button type="button" class="crop-preview-unlock" data-crop-unlock>✋ Tap to drag &amp; pinch</button>
     </div>
     <div class="row crop-preview-actions" role="toolbar" aria-label="Crop preview controls">
+      <button type="button" class="crop-preview-lock" data-crop-lock aria-pressed="false" hidden>Done dragging</button>
       <button type="button" data-crop-action="zoom-out" aria-label="Zoom out">−</button>
       <button type="button" data-crop-action="zoom-in" aria-label="Zoom in">+</button>
-      <button type="button" data-crop-action="reset">Reset</button>
       <button type="button" data-crop-action="pan-left" aria-label="Pan left">←</button>
       <button type="button" data-crop-action="pan-up" aria-label="Pan up">↑</button>
       <button type="button" data-crop-action="pan-down" aria-label="Pan down">↓</button>
       <button type="button" data-crop-action="pan-right" aria-label="Pan right">→</button>
+      <button type="button" class="crop-preview-reset" data-crop-action="reset">Reset</button>
     </div>
-    <div class="muted crop-preview-help">Drag to pan · pinch, wheel, double tap, or buttons to zoom · arrow buttons pan · sliders below remain available for keyboard users.</div>
+    <div class="muted crop-preview-help">The preview ignores touches until you unlock it, so scrolling past it never moves the TV. Buttons zoom and pan at any time; sliders below remain available for keyboard users.</div>
   </div>`;
 }
 
@@ -159,6 +161,18 @@ function wireSingleCropPreview(
   let maxTapDuration = 0;
   let maxTapMovement = 0;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  // Locked by default: a finger scrolling the sheet across the preview used to pan the TV.
+  let locked = true;
+  const unlock = preview.querySelector<HTMLButtonElement>('[data-crop-unlock]');
+  const lock = preview.querySelector<HTMLButtonElement>('[data-crop-lock]');
+  const setLocked = (value: boolean): void => {
+    locked = value;
+    frame.dataset.locked = String(value);
+    if (unlock) unlock.hidden = !value;
+    if (lock) { lock.hidden = value; lock.setAttribute('aria-pressed', String(!value)); }
+  };
+  unlock?.addEventListener('click', (event) => { event.stopPropagation(); setLocked(false); });
+  lock?.addEventListener('click', () => setLocked(true));
 
   const resetTapSequence = (): void => {
     clearTimeout(tapTimer);
@@ -212,6 +226,7 @@ function wireSingleCropPreview(
   };
 
   frame.addEventListener('pointerdown', (event) => {
+    if (locked) return;
     frame.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, event);
     maxTapPointerCount = Math.max(maxTapPointerCount, pointers.size);
@@ -310,6 +325,7 @@ function wireSingleCropPreview(
   });
 
   frame.addEventListener('wheel', (event) => {
+    if (locked) return; // let the wheel scroll the page past the preview
     event.preventDefault();
     const factor = event.deltaY < 0 ? 1.06 : 0.94;
     void patch({ zoom: zoom * factor });

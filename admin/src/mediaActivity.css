@@ -313,7 +313,7 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 .remote-pan-keys button { font-size:1.25rem; font-weight:650; }
 .remote-pan-keys [data-remote-crop-action="zoom-in"] { grid-area:1/2; }
 .remote-pan-keys [data-remote-crop-action="pan-left"] { grid-area:2/1; }
-.remote-pan-keys [data-remote-crop-action="reset"] { grid-area:2/2; font-size:.65rem; background:#30425a; }
+.remote-pan-center { grid-area:2/2; }
 .remote-pan-keys [data-remote-crop-action="pan-right"] { grid-area:2/3; }
 .remote-pan-keys [data-remote-crop-action="zoom-out"] { grid-area:3/2; }
 #remote-framing button:disabled { opacity:.4; cursor:not-allowed; }
@@ -356,15 +356,15 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 .remote-pan-keys button {
   min-height:44px; border:0; background:transparent; border-radius:999px; padding:.15rem;
   display:flex; align-items:center; justify-content:center;
-  user-select:none; -webkit-user-select:none; touch-action:none;
+  /* manipulation, not none: a drag that starts on a key scrolls the sheet instead of
+     holding the key down (remoteControls.ts also drops a press once it travels). */
+  user-select:none; -webkit-user-select:none; touch-action:manipulation;
 }
 .remote-pan-keys svg { width:27px; height:27px; fill:none; stroke:currentColor; stroke-width:2.7; stroke-linecap:round; stroke-linejoin:round; }
-.remote-pan-keys [data-remote-crop-action="reset"] {
-  flex-direction:column; gap:.05rem; align-self:stretch; background:#151b24;
-  border:1px solid #515e71; box-shadow:0 .15rem .3rem rgba(0,0,0,.4); color:#e0ebfd; padding:0;
+.remote-pan-center {
+  place-self:center; width:46%; aspect-ratio:1; border-radius:50%;
+  background:#151b24; border:1px solid #3a4556; box-shadow:inset 0 1px 0 rgba(255,255,255,.05);
 }
-.remote-pan-keys [data-remote-crop-action="reset"] span { font-size:1.2rem; line-height:1; }
-.remote-pan-keys [data-remote-crop-action="reset"] small { font-size:.6rem; font-weight:700; line-height:1.1; }
 .remote-zoom-keys {
   width:100%; max-width:5rem; justify-self:center; gap:0; overflow:hidden;
   border:1px solid #434c5c; border-radius:1.45rem;
@@ -372,7 +372,7 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 }
 .remote-zoom-keys button {
   min-height:56px; width:100%; border:0; border-radius:0; background:transparent;
-  touch-action:none; user-select:none; -webkit-user-select:none;
+  touch-action:manipulation; user-select:none; -webkit-user-select:none;
 }
 .remote-zoom-keys button span { font-size:1.75rem; line-height:1; }
 .remote-zoom-readout {
@@ -489,3 +489,86 @@ body:not(.controls-open) #toasts { bottom:calc(var(--dock-space) + env(safe-area
 .duplicate-text small { font-size:.7rem; color:#a9b7ca; font-variant-numeric:tabular-nums; }
 .duplicate-keep { font-size:.68rem; font-weight:700; color:#0b1a10; background:#8fe0a5; border-radius:999px; padding:.15rem .5rem; }
 #duplicate-trash:not(:disabled) { border-color:#ff6b6b; color:#ff9b9b; }
+
+/* ---- Phone ergonomics: less scrolling above the library, fewer accidental taps ---- */
+/* Upload, Live Cast and the settings launcher share one block (one row on phones). */
+#add-media { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:.6rem; margin-bottom:1rem; align-items:stretch; }
+#add-media #drop, #add-media #live-cast { margin:0; }
+#add-media #controls-launcher { grid-column:1/-1; margin:0; }
+.drop-browse { color:var(--accent); cursor:pointer; }
+.drop-upload-text { display:none; }
+#ops-details .activity-overview { margin-top:.65rem; }
+@media(max-width:700px) {
+  .ops-dashboard { padding:.7rem; margin-bottom:.75rem; }
+  .ops-head { margin-bottom:.5rem; }
+  .ops-card { padding:.5rem .6rem; }
+  #add-media { grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; margin-bottom:.75rem; }
+  #add-media #drop { display:flex; padding:0; border:1px solid var(--line); border-radius:.8rem; background:var(--panel); }
+  #add-media .drop-long, #add-media .drop-browse-text, #add-media .live-cast-help { display:none; }
+  #add-media .drop-upload-text { display:inline; }
+  #add-media .drop-browse { flex:1; display:flex; align-items:center; justify-content:center; min-height:52px; color:var(--fg); font-size:.84rem; font-weight:650; }
+  /* The Live Cast section dissolves into the row; its "casting · Stop" line takes a row of its own. */
+  #add-media #live-cast { display:contents; }
+  #add-media #live-cast > .row:first-child { display:flex; }
+  #add-media #live-cast-btn { width:100%; min-height:52px; padding:.35rem; font-size:.84rem; font-weight:650; }
+  #add-media #live-cast-active { order:2; grid-column:1/-1; justify-content:space-between; padding:.4rem .6rem; border:1px solid var(--line); border-radius:.8rem; }
+  #add-media #live-cast-active.hidden { display:none !important; }
+  #add-media #controls-launcher { grid-column:auto; min-height:52px; padding:.35rem; justify-content:center; text-align:center; background:rgba(91,156,255,.12); }
+  #add-media #controls-launcher small, #add-media #controls-launcher > span:last-child { display:none; }
+  #add-media #controls-launcher strong { font-size:.84rem; }
+}
+
+/* Activity filters live in one fold; the summary names the filter that is on. */
+#activity-filter-label { margin-left:auto; min-width:0; font-size:.82rem; font-weight:500; color:#a0c8ff; text-align:right; overflow-wrap:anywhere; }
+#activity-filters .activity-shortcuts { margin:.2rem 0 .6rem; }
+
+/* Rotate / flip stay folded behind one toggle until asked for. */
+#media-transform-tools:not(.orient-open) [id^="media-rotate-"],
+#media-transform-tools:not(.orient-open) [id^="media-flip-"],
+#media-transform-tools:not(.orient-open) #media-selection-count { display:none; }
+#media-orient-toggle[aria-expanded="true"] { border-color:rgba(91,156,255,.6); background:rgba(91,156,255,.16); }
+@media(max-width:700px) {
+  #media-transform-tools #media-selection-count { grid-area:auto; grid-column:1/-1; text-align:left; }
+}
+
+/* Move to Trash is last and set apart from the Favorites buttons. */
+#bulk-toolbar #bulk-delete { margin-left:auto; border-color:#85434a; background:#361e26; color:#ffb9b9; }
+@media(max-width:700px) { #bulk-toolbar #bulk-delete { grid-column:1/-1; margin:.6rem 0 0; } }
+
+/* Only the picture casts (or opens or deletes); the text and its buttons get more room. */
+#grid .tile { cursor:default; }
+#grid .tile-visual { cursor:pointer; }
+.tile-actions { gap:.45rem; margin-top:.5rem; }
+.tile-actions button { min-height:44px; }
+
+/* Trash is a closed fold; its permanent actions stand apart. */
+#trash-panel { padding-inline:1rem; }
+#trash-panel .library-panel-content { padding:0; }
+#trash-summary { margin-left:auto; font-size:.8rem; font-weight:500; text-align:right; }
+#trash-actions #trash-empty { margin-left:auto; }
+#trash-actions #trash-delete:enabled, #trash-actions #trash-empty:enabled { border-color:#85434a; background:#361e26; color:#ffb9b9; }
+@media(max-width:700px) { #trash-actions #trash-empty { flex-basis:100%; margin:.6rem 0 0; } }
+#duplicate-trash { margin-inline-start:.75rem; }
+
+/* Remote: Reset lives in the heading, away from the arrow pad. */
+.remote-framing-head small { margin-left:auto; }
+#remote-framing .remote-framing-reset { min-height:44px; padding:.3rem .75rem; border-radius:999px; font-size:.74rem; font-weight:650; background:#1a202a; border:1px solid #3a4556; }
+/* The four transport keys stay pinned at the bottom of the compact remote, under the thumb,
+   with the video and volume controls between them and the arrow pad. */
+#control-sheet:not(.controls-expanded) #remote-transport {
+  order:1; position:sticky; bottom:0; z-index:2;
+  margin:.5rem 0 0; padding:.6rem 0 .15rem; background:#11151c; border-top:1px solid var(--line);
+}
+
+/* The settings crop preview ignores touches until unlocked, so scrolling never pans the TV. */
+.crop-preview-frame[data-locked="true"] { touch-action:pan-y; cursor:default; }
+.crop-preview-frame[data-locked="false"] { box-shadow:0 0 0 2px var(--accent); }
+.crop-preview-unlock {
+  position:absolute; left:50%; bottom:.6rem; transform:translateX(-50%); z-index:2;
+  min-height:44px; padding:.45rem .9rem; border-radius:999px; white-space:nowrap;
+  background:rgba(10,13,19,.85); border-color:rgba(255,255,255,.25); font-size:.8rem; font-weight:650;
+}
+.crop-preview-unlock:active { transform:translateX(-50%); }
+.crop-preview-unlock[hidden], .crop-preview-lock[hidden] { display:none; }
+.crop-preview-lock { background:rgba(91,156,255,.2); border-color:rgba(91,156,255,.6); }
+.crop-preview-actions .crop-preview-reset { margin-left:auto; }

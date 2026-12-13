@@ -65,6 +65,13 @@ export function createRemoteFramingQueue(options: {
 
 
 export const REMOTE_HOLD_DELAY_MS = 350;
+/** A finger that travels this far is scrolling the sheet, not pressing the key under it. */
+export const REMOTE_MOVE_CANCEL_PX = 12;
+
+/** True once a press has moved far enough to count as a scroll or swipe. */
+export function remotePressMoved(start: { x: number; y: number }, x: number, y: number): boolean {
+  return Math.hypot(x - start.x, y - start.y) > REMOTE_MOVE_CANCEL_PX;
+}
 export const REMOTE_HOLD_INTERVAL_MS = 160;
 type HoldSchedule = (task: () => void, delay: number) => () => void;
 
@@ -109,6 +116,7 @@ export function wireRemoteHoldKeys(
   const hold = createRemoteHold();
   let held: HTMLButtonElement | null = null;
   let pointer = -1;
+  let start = { x: 0, y: 0 };
   let suppress: HTMLButtonElement | null = null;
   const stop = () => {
     if (!held) return;
@@ -125,6 +133,7 @@ export function wireRemoteHoldKeys(
       if (button.dataset.remoteCropAction === 'reset') return;
       held = button;
       pointer = event.pointerId;
+      start = { x: event.clientX, y: event.clientY };
       button.classList.add('remote-held');
       try { button.setPointerCapture(pointer); } catch { /* old TV/mobile engines */ }
       let first = true;
@@ -134,6 +143,17 @@ export function wireRemoteHoldKeys(
         first = false;
         return true;
       });
+    });
+    // A thumb that lands on a key while scrolling the sheet must not zoom or pan the TV:
+    // once it travels, drop the press and swallow the click that would follow.
+    button.addEventListener('pointermove', (event) => {
+      if (held !== button || event.pointerId !== pointer) return;
+      if (!remotePressMoved(start, event.clientX, event.clientY)) return;
+      hold.end();
+      suppress = button;
+      button.classList.remove('remote-held');
+      held = null;
+      pointer = -1;
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
       button.addEventListener(type, (event) => {
