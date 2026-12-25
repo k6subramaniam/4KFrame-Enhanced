@@ -26,7 +26,7 @@ import {
 import { GLRenderer, type GLRect, type GLVideoOrientation } from './gl.js';
 import { compose, contentRect } from './compositor.js';
 import { applyOverlays, setCaption, setStatus } from './overlays.js';
-import { centreGesture, RemoteDeliveries, ringMediaActions, wireRingCursor } from './directRemote.js';
+import { buttonFor, centreGesture, RemoteDeliveries, ringMediaActions, wireRingCursor } from './directRemote.js';
 import { createRemotePad, type PadKey } from './remotePad.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
@@ -1004,13 +1004,17 @@ function handleEvent(event: FrameEvent): void {
       break;
     }
     case 'show':
-      if (lastShowEvent?.presentationId !== event.presentationId) setRemotePanMode(false);
+      if (lastShowEvent?.presentationId !== event.presentationId) {
+        cancelRemoteGesture();
+        setRemotePanMode(false);
+      }
       // Always remember the latest real payload, even while a live cast covers the screen,
       // so ending the cast can repaint instantly without waiting for the next rotation.
       lastShowEvent = event;
       if (!liveCastActive) renderItems(event.items, event.interactive, event.presentationId).catch((err) => console.error(err));
       break;
     case 'liveCast':
+      cancelRemoteGesture();
       setRemotePanMode(false);
       startLiveCast(event.liveCast);
       break;
@@ -1887,7 +1891,7 @@ function isCastReceiver(): boolean {
 }
 
 const remotePad = createRemotePad(app, key => {
-  runPlayerAction(key === 'ok' ? 'select' : key, false, chromecastBrowser && !remotePanMode);
+  runPlayerAction(key === 'ok' ? 'select' : key, false, chromecastBrowser && !remotePanMode, showRemotePad);
 });
 if (ringCursor) remotePad.ignorePointer();
 if (chromecastBrowser && !ringCursor && padMode !== 'always') {
@@ -1908,19 +1912,50 @@ function showRemotePad(key?: PadKey, timeout = chromecastBrowser ? TV_PAD_MS : 3
   syncRemotePad();
 }
 
+// The compact playback bar is passive until Return gives it focus. An
+// explicitly selected wheel or the virtual cursor keeps its own feedback.
+function useCompactRemote(): boolean {
+  return chromecastBrowser && !ringCursor && !keepPadOpen && padMode !== '1';
+}
+
+function showPlaybackControls(key: PadKey): void {
+  if (!useCompactRemote()) return showRemotePad(key);
+  if (publicControls && !publicControls.hidden) setControlsOpen(false, false);
+  if (keyboardControlsActive || isPublicControlTarget(document.activeElement)) exitControlFocus();
+  registerPublicControlActivity();
+}
+
+const deliveries = new RemoteDeliveries();
+const centre = centreGesture(
+  () => runPlayerAction('play-pause', false, true),
+  () => {
+    if (config.zoom > 1.001 && !keyboardControlsActive) {
+      setRemotePanMode(true);
+      showPlaybackControls('ok');
+    }
+  },
+);
+
+function cancelRemoteGesture(): void {
+  centre.cancel();
+  deliveries.cancelCentre();
+}
+
+// Chromecast reports the ring as media buttons even when a menu has focus.
+function navigateRemoteMenu(action: RemoteAction, repeat = false): void {
+  const button = buttonFor(action);
+  if (button === 'centre') {
+    if (!repeat && document.activeElement instanceof HTMLElement) document.activeElement.click();
+  } else if (button) {
+    const forward = button === 'right' || button === 'down';
+    if (!moveControlFocus(forward ? 1 : -1) && button === 'up') hidePlayerControls();
+  }
+  if (bottomControllerVisible()) scheduleControlIdle();
+}
+
 function wireRemote(): void {
-  const deliveries = new RemoteDeliveries();
-  const centre = centreGesture(
-    () => runPlayerAction('play-pause', false, true),
-    () => {
-      if (config.zoom > 1.001 && !bottomControllerVisible()) {
-        setRemotePanMode(true);
-        showRemotePad('ok');
-      }
-    },
-  );
-  window.addEventListener('blur', centre.cancel);
-  document.addEventListener('visibilitychange', centre.cancel);
+  window.addEventListener('blur', cancelRemoteGesture);
+  document.addEventListener('visibilitychange', cancelRemoteGesture);
 
   // Media Session can be the only notification when the host consumes the
   // key. Use the same navigation path for the corresponding ring directions.
@@ -1931,13 +1966,19 @@ function wireRemote(): void {
       const action = handlers[name]!;
       try {
         navigator.mediaSession.setActionHandler(name, () => {
+          if (chromecastBrowser && document.hidden) return;
           if (centre.active && (action === 'pause' || action === 'play')) return;
-          if (deliveries.duplicate(action, 'session', performance.now())) return;
+          if (deliveries.duplicate(action, 'session')) return;
           centre.cancel();
           remotePointerGuard.noteRemote(performance.now());
           if (chromecastBrowser) {
-            if ((action === 'pause' || action === 'play') && remotePanMode) runPlayerAction('select');
-            else runPlayerAction(action);
+            if (useCompactRemote() && keyboardControlsActive && isPublicControlTarget(document.activeElement)) {
+              navigateRemoteMenu(action);
+            } else if (action === 'pause' || action === 'play') {
+              if (remotePanMode) runPlayerAction('select');
+              else if (config.zoom > 1.001) deliveries.deferCentre(() => runPlayerAction(action));
+              else runPlayerAction(action);
+            } else runPlayerAction(action);
           } else {
             const change = action === 'pause' ? !paused : paused;
             runPlayerAction(change ? 'play-pause' : action, false, true);
@@ -1956,7 +1997,7 @@ function wireRemote(): void {
     if (!action) return;
     const matched = pressed.delete(action);
     if (matched) {
-      deliveries.release(action, performance.now());
+      deliveries.release(action);
       if (action === 'play-pause' || action === 'select') centre.end();
       return;
     }
@@ -1964,13 +2005,14 @@ function wireRemote(): void {
     // or turn a release from the settings menu into a playback command.
     if (document.hidden || keyboardControlsActive || isPublicControlTarget(e.target)
         || !['zoom-in', 'zoom-out', 'left', 'right', 'seek-forward', 'seek-back', 'play-pause', 'select'].includes(action)) return;
-    if (deliveries.duplicate(action, 'key', performance.now())) return;
+    if (deliveries.duplicate(action, 'key')) return;
     const centreKey = action === 'play-pause' || action === 'select';
     runPlayerAction(action, false, centreKey && !remotePanMode);
   }, { capture: true });
   window.addEventListener('keydown', (e) => {
     // Capture before the browser's spatial navigation/default button activation.
     // This must work even if a Samsung browser reports a generic desktop UA.
+    if (chromecastBrowser && document.hidden) return;
     if (isPlayerKey(e)) noteRemoteInput(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
@@ -1982,6 +2024,20 @@ function wireRemote(): void {
       const release = playerRemoteAction(e, samsungRemoteDetected, false, mediaKeyDpad);
       if (release) pressed.add(release);
       if (!e.repeat) centre.cancel();
+      if (action === 'back') deliveries.flushCentre();
+      if (useCompactRemote() && inControls && e.keyCode !== 10252 && buttonFor(action)) {
+        // Pair both ordinary D-pad keys and media aliases before focus moves
+        // or the browser activates the selected control on Enter.
+        if (!e.repeat && deliveries.duplicate(action, 'key')) {
+          e.preventDefault();
+          return;
+        }
+        if (action !== 'select') {
+          e.preventDefault();
+          navigateRemoteMenu(action, e.repeat);
+          return;
+        }
+      }
     }
 
     if (action === 'back' && remotePanMode && !inControls) {
@@ -2054,7 +2110,7 @@ function wireRemote(): void {
 
     if (action === 'back') return; // Leave unclaimed desktop Backspace alone.
     e.preventDefault();
-    if (!e.repeat && deliveries.duplicate(action, 'key', performance.now())) return;
+    if (!e.repeat && deliveries.duplicate(action, 'key')) return;
     const space = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Space' || e.keyCode === 32;
     const centreKey = chromecastBrowser && !space && e.keyCode !== 10252
       && (action === 'play-pause' || action === 'select');
@@ -2067,7 +2123,7 @@ function wireRemote(): void {
 
   if (!bottomControllerVisible()) {
     if (padMode === '1' || keepPadOpen) showRemotePad(undefined, 0);
-    else if (chromecastBrowser) showRemotePad();
+    else if (ringCursor) showRemotePad();
   }
   if (ringCursor) {
     wireRingCursor(
@@ -2079,7 +2135,7 @@ function wireRemote(): void {
     // The host may consume the media key entirely or operate a virtual mouse.
     // Make the wheel reachable without relying on an Android keydown.
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !bottomControllerVisible() && !remotePad.visible) showRemotePad();
+      if (!document.hidden && !bottomControllerVisible() && !remotePad.visible && !useCompactRemote()) showRemotePad();
     });
     window.addEventListener('click', (e) => {
       if (!bottomControllerVisible() && !remotePad.contains(e.target) && !isPublicControlTarget(e.target)
@@ -2091,7 +2147,7 @@ function wireRemote(): void {
 let lastFrameStep = -Infinity;
 
 /** Keyboard, remote and pointer presses on the pad share one action path. */
-function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = false): void {
+function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = false, feedback = showPlaybackControls): void {
   // Only a dedicated Tizen media key uses the two-press wheel. The ring
   // in Browser controls playback directly, even after the wheel fades.
   if (action === 'play-pause' && samsungRemoteDetected && !mediaKeyDpad
@@ -2109,7 +2165,7 @@ function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = fa
   switch (framing.kind) {
     case 'zoom':
       zoomFromRemote(framing.delta, repeat);
-      showRemotePad(framing.delta > 0 ? 'up' : 'down');
+      feedback(framing.delta > 0 ? 'up' : 'down');
       return;
     case 'pan':
       applyRemoteView({
@@ -2117,11 +2173,11 @@ function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = fa
         panX: remoteStep(config.panX, framing.dx * PAN_STEP, -1, 1),
         panY: remoteStep(config.panY, framing.dy * PAN_STEP, -1, 1),
       }, repeat);
-      showRemotePad(framing.dx ? (framing.dx < 0 ? 'left' : 'right') : (framing.dy < 0 ? 'up' : 'down'));
+      feedback(framing.dx ? (framing.dx < 0 ? 'left' : 'right') : (framing.dy < 0 ? 'up' : 'down'));
       return;
     case 'toggle-pan':
       if (!repeat) setRemotePanMode(!remotePanMode);
-      showRemotePad('ok');
+      feedback('ok');
       return;
     case 'seek':
     case 'navigate':
@@ -2130,14 +2186,14 @@ function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = fa
         if (framing.direction < 0) goPrevious();
         else goNext();
       }
-      showRemotePad(framing.direction < 0 ? 'left' : 'right');
+      feedback(framing.direction < 0 ? 'left' : 'right');
       return;
   }
 
   switch (action) {
     case 'next': case 'previous':
       if (!repeat) sendControl({ type: action });
-      showRemotePad(action === 'next' ? 'right' : 'left');
+      feedback(action === 'next' ? 'right' : 'left');
       return;
     case 'reset-view':
       resetZoomPan();
@@ -2154,7 +2210,7 @@ function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = fa
     default:
       return;
   }
-  showRemotePad('ok');
+  feedback('ok');
 }
 
 function setPublicControlDisabled(selector: string, disabled: boolean): void {

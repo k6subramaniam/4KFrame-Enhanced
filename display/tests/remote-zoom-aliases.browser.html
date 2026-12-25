@@ -8,6 +8,7 @@
   <div id="app">
     <canvas id="gl"></canvas><div id="video-bg"></div><video id="video"></video>
     <div id="clock"></div><div id="caption"></div><div id="qr"><img alt=""></div><div id="status"></div>
+    <div id="zoom-badge" class="hidden"></div>
     <section id="public-controls">
       <nav id="public-bottom-controller" class="is-hidden" inert aria-hidden="true">
         <button id="public-controls-toggle" type="button">Expand panel</button>
@@ -23,6 +24,7 @@
   <script type="module">
     import { defaultConfig } from '@4kframe/shared';
     const mode = new URLSearchParams(location.search).get('profile') ?? 'desktop';
+    const compact = mode === 'chromecast' && !new URLSearchParams(location.search).has('pad');
     const ua = mode === 'samsung' ? 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) SamsungBrowser/3.0'
       : mode === 'chromecast' ? 'Mozilla/5.0 (Linux; Android 14; Chromecast Build/UTTA; wv) AppleWebKit/537.36 Chrome/158.0 Mobile Safari/537.36'
       : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158.0 Safari/537.36';
@@ -75,7 +77,7 @@
       const pad = document.getElementById('remote-pad');
       const lit = key => !pad.hidden && pad.querySelector('.active')?.dataset.padKey === key;
       const caption = key => pad.querySelector('[data-pad-key="' + key + '"]').textContent;
-      assert(pad.hidden === (mode !== 'chromecast' && mode !== 'ring'), 'Chromecast Browser needs the wheel on startup');
+      assert(pad.hidden === (compact || (mode !== 'chromecast' && mode !== 'ring')), 'Wrong startup controls');
       if (mode === 'samsung') {
         const focus = document.activeElement;
         const start = sent.length;
@@ -106,6 +108,69 @@
           'A delayed synthetic click should not trigger another action');
         await new Promise(resolve => setTimeout(resolve, 3200));
         assert(pad.hidden && hidden(), 'Wheel must time out without opening the dock');
+      } else if (compact) {
+        const bar = document.getElementById('public-bottom-controller');
+        const badge = document.getElementById('zoom-badge');
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const start = sent.length;
+        const commands = () => meaningful(start).map(m => m.type).join();
+        const focus = document.activeElement;
+        press({ keyCode: 179 });
+        mediaHandlers.pause();
+        assert(!hidden() && !bar.inert && pad.hidden && focus === document.activeElement && commands() === 'pause',
+          'First tap must pause exactly once and show the compact controls without taking focus');
+        emit({ type: 'paused', paused: true });
+        press({ keyCode: 179 });
+        emit({ type: 'paused', paused: false });
+        press({ keyCode: 228 });
+        // The focus and video update may delay Android's second delivery.
+        await wait(310);
+        mediaHandlers.seekforward();
+        press({ keyCode: 227 });
+        assert(commands() === 'pause,resume,next,previous' && !hidden(), 'Zoomed skip must work through the visible bar');
+        await wait(300);
+        const held = type => window.dispatchEvent(new KeyboardEvent(type,
+          { key: 'MediaPlayPause', keyCode: 179, bubbles: true, cancelable: true }));
+        mediaHandlers.pause();
+        await wait(30);
+        held('keydown');
+        await wait(700);
+        held('keyup');
+        assert(badge.classList.contains('panning') && !hidden() && meaningful(start).length === 4,
+          'A session-first hold must enter Pan without pausing even while the bar is visible');
+        press({ keyCode: 228 });
+        assert(meaningful(start).at(-1).patch.panX === 0.3, 'Right should move the picture in Pan');
+        press({ keyCode: 179 });
+        press({ keyCode: 228 });
+        assert(!badge.classList.contains('panning') && commands().endsWith('publicConfig,next'), 'Right should skip after Pan');
+        const back = () => press({ key: 'Escape' }, document.activeElement);
+        back();
+        const menuStart = sent.length;
+        press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
+        mediaHandlers.nexttrack();
+        assert(document.activeElement.id === 'public-remote-close', 'Arrow and session echo must move focus just once');
+        mediaHandlers.previoustrack();
+        press({ key: 'ArrowUp', keyCode: 38 }, document.activeElement);
+        assert(document.activeElement.id === 'public-controls-toggle', 'Session-first navigation must move just once');
+        const toggle = document.activeElement;
+        const enter = press({ key: 'Enter', keyCode: 13 }, toggle);
+        if (!enter.defaultPrevented) toggle.click(); // Model the native activation for untrusted events.
+        mediaHandlers.pause();
+        assert(toggle.getAttribute('aria-expanded') === 'true', 'Enter followed by Pause must activate only once');
+        mediaHandlers.play();
+        assert(press({ key: 'Enter', keyCode: 13 }, toggle).defaultPrevented && toggle.getAttribute('aria-expanded') === 'false',
+          'Session-first activation should suppress native Enter');
+        press({ keyCode: 228 }, document.activeElement);
+        assert(document.activeElement.id === 'public-remote-close', 'Ring Right must move menu focus');
+        press({ keyCode: 179 }, document.activeElement);
+        assert(hidden() && meaningful(menuStart).length === 0, 'Centre should activate Close without pausing');
+        await wait(500);
+        mediaHandlers.seekforward();
+        assert(!hidden() && pad.hidden && meaningful(menuStart).length === 1, 'Session-only skip must wake the bar');
+        await wait(4100);
+        assert(hidden() && bar.inert && pad.hidden, 'Passive compact controls must time out');
+        held('keyup');
+        assert(!hidden() && commands().endsWith('next,pause'), 'Release-only Play/Pause must wake the bar');
       } else if (mode === 'chromecast') {
         const start = sent.length;
         const pin = document.getElementById('remote-pad-pin');
@@ -130,6 +195,8 @@
         assert(lit('ok') && actions() === 'pause', 'Session-first press must pause exactly once while zoomed');
         emit({ type: 'paused', paused: true });
         mediaHandlers.play();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert(actions() === 'pause,resume', 'A second session-only tap must work after a paired press');
         emit({ type: 'paused', paused: false });
         back();
         back();
@@ -222,8 +289,8 @@
           assert(commands.length === 1 && commands[0].type === 'publicConfig'
             && Math.abs(commands[0].patch.zoom - expected) < 0.0001,
             'Up/Down must zoom exactly once, never navigate: ' + JSON.stringify({ mode, event, commands, expected }));
-          assert(key.defaultPrevented && hidden(), 'Zoom must consume the key and keep controls hidden');
-          assert(lit(expected > from || from === 3 ? 'up' : 'down'), 'Wrong direction highlighted for zoom');
+          assert(key.defaultPrevented && hidden() !== compact, 'Zoom must consume the key and use the chosen controls');
+          assert(compact ? pad.hidden : lit(expected > from || from === 3 ? 'up' : 'down'), 'Wrong zoom feedback');
           if (expected === 1) assert(commands[0].patch.panX === 0 && commands[0].patch.panY === 0, 'Minimum zoom must reset pan');
           checked.push({ event, expected });
         };
@@ -238,10 +305,11 @@
         const start = sent.length;
         press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
         assert(!hidden() && meaningful(start).length === 0, 'Menu Down must move focus instead of zooming');
+        if (compact) press({ key: 'Escape' }, document.activeElement);
         zoomPress(top[1], 1.4, 1.5, document.activeElement);
         window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 20, clientY: 20 }));
         await new Promise((resolve) => setTimeout(resolve, 150));
-        assert(hidden(), 'Synthetic pointer movement after zoom must not reopen controls');
+        assert(hidden() !== compact, 'Synthetic pointer movement must not switch controls');
       }
       document.getElementById('result').textContent = JSON.stringify({ passed: true, mode, checked });
       document.title = 'PASS';
