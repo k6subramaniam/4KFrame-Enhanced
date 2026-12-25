@@ -1968,7 +1968,7 @@ function wireRemote(): void {
         navigator.mediaSession.setActionHandler(name, () => {
           if (chromecastBrowser && document.hidden) return;
           if (centre.active && (action === 'pause' || action === 'play')) return;
-          if (deliveries.duplicate(action, 'session', performance.now())) return;
+          if (deliveries.duplicate(action, 'session')) return;
           centre.cancel();
           remotePointerGuard.noteRemote(performance.now());
           if (chromecastBrowser) {
@@ -1997,7 +1997,7 @@ function wireRemote(): void {
     if (!action) return;
     const matched = pressed.delete(action);
     if (matched) {
-      deliveries.release(action, performance.now());
+      deliveries.release(action);
       if (action === 'play-pause' || action === 'select') centre.end();
       return;
     }
@@ -2005,7 +2005,7 @@ function wireRemote(): void {
     // or turn a release from the settings menu into a playback command.
     if (document.hidden || keyboardControlsActive || isPublicControlTarget(e.target)
         || !['zoom-in', 'zoom-out', 'left', 'right', 'seek-forward', 'seek-back', 'play-pause', 'select'].includes(action)) return;
-    if (deliveries.duplicate(action, 'key', performance.now())) return;
+    if (deliveries.duplicate(action, 'key')) return;
     const centreKey = action === 'play-pause' || action === 'select';
     runPlayerAction(action, false, centreKey && !remotePanMode);
   }, { capture: true });
@@ -2028,7 +2028,7 @@ function wireRemote(): void {
       if (useCompactRemote() && inControls && e.keyCode !== 10252 &&
           ['zoom-in', 'zoom-out', 'seek-forward', 'seek-back', 'play-pause'].includes(action)) {
         e.preventDefault();
-        if (e.repeat || !deliveries.duplicate(action, 'key', performance.now())) navigateRemoteMenu(action, e.repeat);
+        if (e.repeat || !deliveries.duplicate(action, 'key')) navigateRemoteMenu(action, e.repeat);
         return;
       }
     }
@@ -2103,7 +2103,7 @@ function wireRemote(): void {
 
     if (action === 'back') return; // Leave unclaimed desktop Backspace alone.
     e.preventDefault();
-    if (!e.repeat && deliveries.duplicate(action, 'key', performance.now())) return;
+    if (!e.repeat && deliveries.duplicate(action, 'key')) return;
     const space = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Space' || e.keyCode === 32;
     const centreKey = chromecastBrowser && !space && e.keyCode !== 10252
       && (action === 'play-pause' || action === 'select');

@@ -123,6 +123,8 @@
         press({ keyCode: 179 });
         emit({ type: 'paused', paused: false });
         press({ keyCode: 228 });
+        // The focus and video update may delay Android's second delivery.
+        await wait(310);
         mediaHandlers.seekforward();
         press({ keyCode: 227 });
         assert(commands() === 'pause,resume,next,previous' && !hidden(), 'Zoomed skip must work through the visible bar');
@@ -148,7 +150,7 @@
         assert(document.activeElement.id === 'public-remote-close', 'Ring Right must move menu focus');
         press({ keyCode: 179 }, document.activeElement);
         assert(hidden() && meaningful(menuStart).length === 0, 'Centre should activate Close without pausing');
-        await wait(300);
+        await wait(500);
         mediaHandlers.seekforward();
         assert(!hidden() && pad.hidden && meaningful(menuStart).length === 1, 'Session-only skip must wake the bar');
         await wait(4100);

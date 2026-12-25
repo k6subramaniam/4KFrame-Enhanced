@@ -11,7 +11,8 @@ export const ringMediaActions = {
 
 type Source = 'key' | 'session';
 type Button = 'up' | 'down' | 'left' | 'right' | 'centre';
-const PAIR_MS = 250;
+const CENTRE_PAIR_MS = 250;
+const DIRECTION_PAIR_MS = 450;
 
 export function buttonFor(action: RemoteAction): Button | undefined {
   switch (action) {
@@ -26,19 +27,32 @@ export function buttonFor(action: RemoteAction): Button | undefined {
 /** Pair a keyboard event with its Android Media Session echo, in either
  * order. A second physical tap from the same source is always accepted. */
 export class RemoteDeliveries {
-  private pending = new Map<Button, { source: Source; at: number }>();
+  private pending = new Map<Button, { source: Source; timer?: number }>();
   private deferred?: { timer: number; run: () => void };
+
+  // Rendering a new clip or zoom can block a TV's main thread. Expire the
+  // pair on the event loop so an already queued echo still gets matched.
+  private remember(button: Button, source: Source): void {
+    window.clearTimeout(this.pending.get(button)?.timer);
+    const press: { source: Source; timer?: number } = { source };
+    press.timer = window.setTimeout(() => {
+      // Keep the source so releasing a long hold can renew the window.
+      press.timer = undefined;
+    }, button === 'centre' ? CENTRE_PAIR_MS : DIRECTION_PAIR_MS);
+    this.pending.set(button, press);
+  }
 
   // Android may report Pause just before sending the centre keydown. Give
   // that key a chance to start a hold before committing a session-only tap.
   deferCentre(run: () => void): void {
-    this.deferred = { timer: window.setTimeout(() => this.flushCentre(), PAIR_MS), run };
+    this.deferred = { timer: window.setTimeout(() => this.flushCentre(), CENTRE_PAIR_MS), run };
   }
 
   cancelCentre(): void {
     if (!this.deferred) return;
     window.clearTimeout(this.deferred.timer);
     this.deferred = undefined;
+    window.clearTimeout(this.pending.get('centre')?.timer);
     this.pending.delete('centre');
   }
 
@@ -50,14 +64,14 @@ export class RemoteDeliveries {
     run();
   }
 
-  release(action: RemoteAction, now: number): void {
+  release(action: RemoteAction): void {
     const button = buttonFor(action);
     const press = button && this.pending.get(button);
     // A delayed Media Session echo can be delivered on release of a hold.
-    if (press?.source === 'key') press.at = now;
+    if (button && press?.source === 'key') this.remember(button, 'key');
   }
 
-  duplicate(action: RemoteAction, source: Source, now: number): boolean {
+  duplicate(action: RemoteAction, source: Source): boolean {
     const button = buttonFor(action);
     if (source === 'key' && button === 'centre' && this.deferred) {
       // Already paired. Handle the physical tap or hold and leave the next
@@ -68,11 +82,12 @@ export class RemoteDeliveries {
     this.flushCentre();
     if (!button) return false;
     const prev = this.pending.get(button);
-    if (prev && prev.source !== source && now - prev.at < PAIR_MS) {
+    if (prev?.timer !== undefined && prev.source !== source) {
+      window.clearTimeout(prev.timer);
       this.pending.delete(button);
       return true;
     }
-    this.pending.set(button, { source, at: now });
+    this.remember(button, source);
     return false;
   }
 }
