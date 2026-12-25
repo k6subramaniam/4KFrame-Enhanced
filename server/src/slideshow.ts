@@ -5,7 +5,8 @@
  * progression. Mirrors the original behaviour:
  *  - photos advance after `photoPeriod` seconds (0 = paused),
  *  - when `frameFill` is enabled and the current photo is portrait, a second
- *    portrait photo may be paired to fill a landscape frame,
+ *    portrait photo may be paired to fill a landscape frame only when the
+ *    primary photo matches the target frame/content aspect,
  *  - casting shows a specific item immediately (interactive transition).
  *
  * Items excluded from rotation (`enabled === false`) are skipped by automatic
@@ -16,28 +17,98 @@
  * before advancing.
  */
 
-import type { MediaItem } from '@4kframe/shared';
+import { randomUUID } from 'node:crypto';
+import { aspectRatio, playableFavorites, type MediaItem, type PlaybackOrder, type PlaybackQueue } from '@4kframe/shared';
+import { ShuffleRotation, shuffled } from './shuffle.js';
 import { getConfig, listItems, getItem } from './store.js';
 import { hub } from './hub.js';
 
+let presentationId = '';
+export function getCurrentPresentationId(): string { return presentationId; }
+
+const shuffle = new ShuffleRotation();
+let manuallyCast = false;
 let pointer = 0;
 let current: MediaItem[] = [];
 let timer: NodeJS.Timeout | undefined;
+let dueAt = 0;
 let paused = false;
 let holding = false;
+let queueIds: string[] = [];
+let queueIndex = -1;
+let resumeAfterQueue = false;
+let sequenceShuffled = false;
+// Editing the automatic rotation never changes favorite flags or saved playback settings.
+const skipped = new Set<string>();
+// A page change must not sort the whole library or advance the shuffle bag again.
+// Invalidate on any change to playback, the queue, the catalog or the configuration.
+let queuePreview: ReturnType<typeof lookahead> | undefined;
+let sessionOrder: PlaybackOrder | undefined;
+const playbackOrder = () => sessionOrder ?? getConfig().playbackOrder;
+export const MAX_QUEUE_ITEMS = 50_000;
 
-function isPortrait(i: MediaItem): boolean {
-  return i.height > i.width && i.width > 0;
+function queueState() {
+  return { ids: [...queueIds], index: queueIndex, active: queueIds.length > 0 };
 }
 
-/** Items eligible for automatic rotation (excluded items are filtered out). */
+function emitQueue(): void {
+  queuePreview = undefined;
+  // Large queues are paged by the admin. Avoid broadcasting thousands of IDs on every skip.
+  const queue = queueIds.length <= 500 ? queueState()
+    : { ids: [], index: queueIndex, active: true, truncated: true };
+  hub.emitEvent({ type: 'queue', queue });
+}
+
+export function getQueueState() {
+  return queueState();
+}
+
+function endSequence(): void {
+  queueIds = [];
+  queueIndex = -1;
+  resumeAfterQueue = false;
+  sequenceShuffled = false;
+}
+
+export function clearQueue(): void {
+  const hadQueue = queueIds.length > 0 || skipped.size > 0 || sessionOrder !== undefined;
+  endSequence();
+  skipped.clear();
+  sessionOrder = undefined;
+  if (hadQueue) emitQueue();
+}
+
+function clearTimer(): void {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  dueAt = 0;
+}
+
+function mediaAspect(item: MediaItem): number | null {
+  return item.width > 0 && item.height > 0 ? item.width / item.height : null;
+}
+
+function isPortrait(i: MediaItem): boolean {
+  const ratio = mediaAspect(i);
+  return ratio !== null && ratio < 1;
+}
+
+function targetAspect(): number | null {
+  const cfg = getConfig();
+  const configuredAspect = aspectRatio(cfg.frameAspect);
+  if (configuredAspect !== null) return configuredAspect;
+  return cfg.frameWidth > 0 && cfg.frameHeight > 0 ? cfg.frameWidth / cfg.frameHeight : null;
+}
+
+/** Items eligible for automatic rotation (excluded items and unselected media kinds are filtered out). */
 function rotation(): MediaItem[] {
-  return listItems().filter((i) => i.enabled !== false);
+  const cfg = getConfig();
+  const eligible = playableFavorites(listItems(), cfg.playbackMediaMode, cfg.favoritesSort);
+  return skipped.size ? eligible.filter(item => !skipped.has(item.id)) : eligible;
 }
 
 /** Choose the item(s) to display at `index` within the rotation. */
-function selectAt(index: number): MediaItem[] {
-  const items = rotation();
+function selectAt(index: number, items: MediaItem[]): MediaItem[] {
   if (items.length === 0) return [];
   const cfg = getConfig();
   const at = ((index % items.length) + items.length) % items.length;
@@ -46,6 +117,12 @@ function selectAt(index: number): MediaItem[] {
 
   // Fill a landscape frame with two portrait photos when possible.
   if (cfg.frameFill && primary.kind === 'photo' && isPortrait(primary)) {
+    const primaryAspect = mediaAspect(primary);
+    const contentAspect = targetAspect();
+    if (primaryAspect === null || contentAspect === null || Math.abs(primaryAspect - contentAspect) > 0.01) {
+      return [primary];
+    }
+
     const frameLandscape = cfg.frameWidth >= cfg.frameHeight;
     if (frameLandscape) {
       const partner = items
@@ -67,10 +144,11 @@ function durationMs(items: MediaItem[]): number {
 }
 
 function schedule(): void {
-  if (timer) clearTimeout(timer);
+  clearTimer();
   if (paused || holding) return; // hold on the current item
   const ms = durationMs(current);
   if (ms <= 0) return; // paused via photoPeriod = 0
+  dueAt = Date.now() + ms;
   timer = setTimeout(() => advance(1, false), ms);
 }
 
@@ -79,7 +157,7 @@ export function setPaused(value: boolean): void {
   if (paused === value) return;
   paused = value;
   if (paused) {
-    if (timer) clearTimeout(timer);
+    clearTimer();
   } else {
     schedule();
   }
@@ -91,7 +169,7 @@ export function setHold(value: boolean): void {
   if (holding === value) return;
   holding = value;
   if (holding) {
-    if (timer) clearTimeout(timer);
+    clearTimer();
   } else {
     schedule();
   }
@@ -107,19 +185,56 @@ export function isHolding(): boolean {
 }
 
 function show(interactive: boolean): void {
-  hub.emitEvent({ type: 'show', items: current, interactive });
+  queuePreview = undefined;
+  presentationId = randomUUID();
+  hub.emitEvent({ type: 'show', items: current, interactive, presentationId });
   schedule();
 }
 
 /** Advance by `delta` steps within the rotation (e.g. +1 next, -1 previous). */
 export function advance(delta: number, interactive: boolean): void {
-  const items = rotation();
-  if (items.length === 0) {
-    current = [];
+  queuePreview = undefined;
+  if (resumeAfterQueue && delta > 0 && queueIndex === queueIds.length - 1) {
+    endSequence();
+    emitQueue();
+  }
+  if (queueIds.length) {
+    const nextIndex = Math.min(queueIds.length - 1, Math.max(0, queueIndex + delta));
+    if (nextIndex === queueIndex) {
+      clearTimer(); // A transient queue stops on its final selected item.
+      return;
+    }
+    queueIndex = nextIndex;
+    const item = getItem(queueIds[queueIndex]!);
+    if (!item) {
+      // refresh resolves the replacement even if the deleted entry was the last one.
+      refresh();
+      return;
+    }
+    current = [item];
+    emitQueue();
+    show(interactive);
     return;
   }
-  pointer = (pointer + delta + items.length) % items.length;
-  current = selectAt(pointer);
+  const items = rotation();
+  if (items.length === 0) {
+    const hadCurrent = current.length > 0;
+    current = [];
+    clearTimer();
+    if (hadCurrent) hub.emitEvent({ type: 'show', items: [], interactive: false });
+    return;
+  }
+  if (playbackOrder() === 'shuffle') {
+    const id = shuffle.step(items.map((item) => item.id), current[0]?.id, delta);
+    if (delta < 0 && id === current[0]?.id) return;
+    pointer = Math.max(0, items.findIndex((item) => item.id === id));
+  } else {
+    const at = items.findIndex((item) => item.id === current[0]?.id);
+    if (at >= 0) pointer = at;
+    pointer = ((pointer + delta) % items.length + items.length) % items.length;
+  }
+  manuallyCast = false;
+  current = selectAt(pointer, items);
   show(interactive);
 }
 
@@ -143,10 +258,27 @@ export function previous(): void {
 export async function cast(id: string): Promise<boolean> {
   const item = getItem(id);
   if (!item) return false;
+  clearQueue();
+  manuallyCast = true;
   current = [item];
   const rot = rotation();
   const idx = rot.findIndex((r) => r.id === id);
   if (idx >= 0) pointer = idx; // continue rotation from here when not held
+  show(true);
+  return true;
+}
+
+/** Start a transient ordered queue. Missing ids reject the entire request. */
+export function playSequence(ids: string[], byId = new Map(listItems().map(item => [item.id, item]))): boolean {
+  if (!ids.length || ids.length > MAX_QUEUE_ITEMS) return false;
+  if (ids.some(id => !byId.has(id))) return false;
+  queueIds = [...new Set(ids)];
+  queueIndex = 0;
+  resumeAfterQueue = false;
+  sequenceShuffled = false;
+  manuallyCast = false;
+  current = [byId.get(queueIds[0]!)!];
+  emitQueue();
   show(true);
   return true;
 }
@@ -157,16 +289,179 @@ export function getCurrent(): MediaItem[] {
 
 /** Initialise the engine and start automatic progression. */
 export function startSlideshow(): void {
-  pointer = 0;
-  current = rotation().length ? selectAt(0) : [];
+  queuePreview = undefined;
+  clearQueue();
+  clearTimer();
+  shuffle.reset();
+  manuallyCast = false;
+  const available = rotation();
+  const first = playbackOrder() === 'shuffle'
+    ? shuffle.step(available.map((item) => item.id), undefined, 1) : available[0]?.id;
+  pointer = Math.max(0, available.findIndex((item) => item.id === first));
+  current = available.length ? selectAt(pointer, available) : [];
   if (current.length) show(false);
 }
 
 /** Re-evaluate timing after a config or library change. */
 export function refresh(): void {
-  if (current.length === 0 && rotation().length) {
+  queuePreview = undefined;
+  if (queueIds.length) {
+    const active = new Set(listItems().map(item => item.id));
+    const playingId = queueIds[queueIndex];
+    // Entries removed before the playing one shift it left; count the survivors before it.
+    const survivorsBefore = queueIds.slice(0, Math.max(0, queueIndex)).filter((id) => active.has(id)).length;
+    queueIds = queueIds.filter((id) => active.has(id));
+    if (!queueIds.length) {
+      endSequence();
+      emitQueue();
+    } else if (playingId !== undefined && queueIds.includes(playingId)) {
+      queueIndex = queueIds.indexOf(playingId);
+      current = [getItem(playingId)!];
+      emitQueue();
+      schedule();
+      return;
+    } else {
+      // The item on screen was removed: put the next surviving entry on screen now, so the
+      // display doesn't keep showing it and the timer doesn't then skip that entry.
+      queueIndex = Math.min(survivorsBefore, queueIds.length - 1);
+      current = [getItem(queueIds[queueIndex])!];
+      emitQueue();
+      show(false);
+      return;
+    }
+  }
+  const available = rotation();
+  if (available.length === 0) {
+    const hadCurrent = current.length > 0;
+    current = [];
+    clearTimer();
+    if (hadCurrent) hub.emitEvent({ type: 'show', items: [], interactive: false });
+    return;
+  }
+
+  if (current.length === 0) {
     startSlideshow();
+  } else if (!getItem(current[0]!.id) || (!manuallyCast && !available.some((item) => item.id === current[0]!.id))) {
+    // Removing a playing favorite must not leave a stale item on the TV.
+    pointer = Math.min(pointer, available.length - 1);
+    if (playbackOrder() === 'shuffle') {
+      const id = shuffle.step(available.map((item) => item.id), current[0]?.id, 1);
+      pointer = Math.max(0, available.findIndex((item) => item.id === id));
+    }
+    manuallyCast = false;
+    current = selectAt(pointer, available);
+    show(false);
   } else {
     schedule();
   }
+}
+
+/** IDs following the current item. Automatic ordering wraps once, explicit lists stop. */
+function lookahead() {
+  const id = current[0]?.id;
+  if (queueIds.length) {
+    return { index: queueIndex, total: queueIds.length, order: queueIds.slice(queueIndex + 1) };
+  }
+  const ids = rotation().map(item => item.id);
+  const at = id ? ids.indexOf(id) : -1;
+  const total = ids.length + (id && at === -1 ? 1 : 0);
+  if (playbackOrder() === 'shuffle') {
+    const order = shuffle.upcoming(ids, id);
+    return { index: id ? Math.max(0, total - order.length - 1) : -1, total, order };
+  }
+  // A cast outside the current media mode continues from the saved rotation pointer.
+  const start = at === -1 ? (pointer + 1) % (ids.length || 1) : at + 1;
+  const order = ids.slice(start).concat(ids.slice(0, at === -1 ? start : at));
+  return { index: at === -1 && id ? 0 : at, total, order };
+}
+
+export function playbackQueue(limit: number, offset: number): PlaybackQueue {
+  const { index, total, order } = queuePreview ??= lookahead();
+  return {
+    mode: queueIds.length ? 'sequence' : playbackOrder(),
+    shuffled: queueIds.length ? sequenceShuffled : playbackOrder() === 'shuffle',
+    currentId: current[0]?.id ?? null, index, total,
+    upcoming: order.slice(offset, offset + limit), remaining: order.length, offset,
+    ...(resumeAfterQueue ? { resumeAfterQueue: true } : {}),
+    photoRemainingMs: current[0]?.kind === 'photo' && dueAt ? Math.max(0, dueAt - Date.now()) : null,
+  };
+}
+
+/** Automatic playback yields to requested items, then continues. A Play selection stays finite. */
+export function enqueueItems(ids: string[]): number | null {
+  const first = current[0];
+  const initial = queueIds.length ? queueIds : first ? [first.id] : [];
+  const present = new Set(initial);
+  const additions = [...new Set(ids)].filter(id => !present.has(id));
+  if (initial.length + additions.length > MAX_QUEUE_ITEMS) return null;
+  if (!additions.length) return 0;
+  if (!queueIds.length) {
+    resumeAfterQueue = true;
+    queueIndex = 0;
+  }
+  queueIds = initial.concat(additions);
+  if (!first) {
+    current = [getItem(queueIds[0]!)!];
+    show(true);
+  } else if (!timer) {
+    // Appending to a sequence that reached its end must restart the timer.
+    schedule();
+  }
+  emitQueue();
+  return additions.length;
+}
+
+/** Remove only an upcoming entry. A stale tap can never remove the item now playing. */
+export function removeUpcoming(id: string): boolean {
+  if (queueIds.length) {
+    const at = queueIds.indexOf(id, queueIndex + 1);
+    if (at < 0) return false;
+    queueIds.splice(at, 1);
+    if (resumeAfterQueue && queueIds.length === 1) endSequence();
+  } else {
+    if (!lookahead().order.includes(id)) return false;
+    skipped.add(id);
+  }
+  emitQueue();
+  return true;
+}
+
+export function jumpUpcoming(id: string): boolean {
+  const item = getItem(id);
+  if (!item || !lookahead().order.includes(id)) return false;
+  if (queueIds.length) {
+    queueIndex = queueIds.indexOf(id);
+    current = [item];
+    emitQueue();
+  } else {
+    const items = rotation();
+    pointer = items.findIndex(candidate => candidate.id === id);
+    current = selectAt(pointer, items);
+    manuallyCast = false;
+  }
+  setHold(false);
+  setPaused(false);
+  show(true);
+  return true;
+}
+
+export function shuffleUpcoming(): void {
+  if (queueIds.length) {
+    queueIds = queueIds.slice(0, queueIndex + 1).concat(shuffled(queueIds.slice(queueIndex + 1)));
+    sequenceShuffled = true;
+  } else {
+    sessionOrder = 'shuffle';
+    shuffle.reset();
+  }
+  emitQueue();
+}
+
+export function resumeRotation(): void {
+  const sequence = queueIds.length > 0;
+  endSequence();
+  skipped.clear();
+  if (!sequence) sessionOrder = 'ordered';
+  manuallyCast = false;
+  refresh();
+  emitQueue();
 }

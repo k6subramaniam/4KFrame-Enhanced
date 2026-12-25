@@ -14,14 +14,18 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { buildFilename, newIdentity, type MediaItem } from '@4kframe/shared';
 import { MEDIA_DIR } from '../env.js';
-import { detectFacesInImageBuffer } from './faceMatch.js';
+import { detectFocusRegionsInImageBuffer } from './focusRegions.js';
 
 export const MAIN_MAX = 3840;
 export const PREVIEW_MAX = 858;
 export const THUMB_MAX = 352;
 
 // Lazy, cached handle to sharp so a missing binary never crashes startup.
-type SharpModule = typeof import('sharp');
+// `typeof import('sharp')` is a module-namespace type and is never callable per TS
+// semantics, even though sharp's default export is a callable factory function — use a
+// type-only default import to get the correct (callable) type instead.
+import type SharpFactory from 'sharp';
+type SharpModule = typeof SharpFactory;
 let sharpPromise: Promise<SharpModule | null> | undefined;
 async function loadSharp(): Promise<SharpModule | null> {
   if (!sharpPromise) {
@@ -56,7 +60,6 @@ export async function ingestImage(
 
   let width = 0;
   let height = 0;
-  let faceInput = buf;
 
   if (sharp) {
     const img = sharp(buf, { failOn: 'none' }).rotate(); // respect EXIF orientation
@@ -64,7 +67,6 @@ export async function ingestImage(
     width = meta.width ?? 0;
     height = meta.height ?? 0;
 
-    faceInput = await img.jpeg({ quality: 92 }).toBuffer();
 
     await writeVariant(sharp, buf, identity, MAIN_MAX, 'main');
     await writeVariant(sharp, buf, identity, PREVIEW_MAX, 'preview');
@@ -83,7 +85,7 @@ export async function ingestImage(
     : mainName;
   const thumbName = sharp ? variantName(identity, await dimsFor(sharp, buf, THUMB_MAX)) : mainName;
 
-  const faces = await detectFacesInImageBuffer(faceInput);
+  const focusRegions = await detectFocusRegionsInImageBuffer(buf);
 
   const item: MediaItem = {
     id: identity,
@@ -96,7 +98,7 @@ export async function ingestImage(
     createdAt: Date.now(),
     source,
     caption,
-    ...(faces ? { faces } : {}),
+    ...(focusRegions ? { focusRegions } : {}),
   };
   return { item };
 }

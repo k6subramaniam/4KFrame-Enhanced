@@ -2,41 +2,107 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0d12" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0e13" />
     <link rel="manifest" href="/admin/manifest.webmanifest" />
     <title>4KFrame · Admin</title>
     <style>
-      :root { --bg:#0b0d12; --panel:#161a22; --line:#252b36; --fg:#e8ecf3; --muted:#8b93a4; --accent:#4c8dff; }
+      :root {
+        color-scheme:dark;
+        --bg:#07090d; --panel:#11151c; --panel-2:#171c25; --line:rgba(255,255,255,.09);
+        --fg:#f4f7fb; --muted:#929bab; --accent:#5b9cff; --glass:rgba(12,15,21,.92);
+      }
       * { box-sizing: border-box; }
-      body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); }
-      header { display:flex; align-items:center; gap:1rem; padding:1rem 1.25rem; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); }
+      body { margin:0; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+      header { display:flex; align-items:center; gap:1rem; padding:.8rem 1rem; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; background:rgba(7,9,13,.84); backdrop-filter:blur(18px) saturate(1.2); }
       header h1 { font-size:1.1rem; margin:0; font-weight:600; }
-      .modes { display:flex; gap:.5rem; margin-left:auto; }
-      button { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:.6rem; padding:.5rem .9rem; cursor:pointer; }
-      button.active { border-color:var(--accent); color:var(--accent); }
-      button:hover { border-color:var(--accent); }
+      button { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:.8rem; padding:.52rem .9rem; cursor:pointer; transition:transform .12s ease,border-color .15s ease,background .15s ease,opacity .15s ease; }
+      button.active { border-color:rgba(91,156,255,.6); color:#fff; background:rgba(91,156,255,.16); }
+      button:hover { border-color:rgba(255,255,255,.2); }
+      button:active { transform:scale(.97); }
       main { padding:1.25rem; max-width:1100px; margin:0 auto; }
       .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:.75rem; }
-      .tile { position:relative; aspect-ratio:1; border-radius:.6rem; overflow:hidden; border:1px solid var(--line); cursor:pointer; background:#000; }
+      .tile { position:relative; aspect-ratio:1; border-radius:.9rem; overflow:hidden; border:1px solid var(--line); cursor:pointer; background:#000; box-shadow:0 8px 30px rgba(0,0,0,.16); }
+      .tile.selected { border-color:var(--accent); box-shadow:0 0 0 3px rgba(76,141,255,.35); }
+      .tile.playing {
+        border:3px solid #fff;
+        box-shadow:0 0 0 1px rgba(255,255,255,.18),0 8px 30px rgba(0,0,0,.22);
+      }
+      .tile.playing.selected {
+        border-color:#fff;
+        outline:3px solid var(--accent);
+        outline-offset:2px;
+      }
+      .tile:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
       .tile img { width:100%; height:100%; object-fit:cover; display:block; }
       .tile .ph { width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:2rem; background:#11151c; }
       .tile .badge { position:absolute; top:.4rem; left:.4rem; background:rgba(0,0,0,.65); border-radius:.4rem; padding:.1rem .4rem; font-size:.7rem; }
       .tile .badge-proc { top:auto; bottom:.4rem; left:.4rem; background:rgba(76,141,255,.85); }
       .tile .badge-face { top:2rem; background:rgba(44,182,125,.85); }
       .tile .badge.dur { top:auto; bottom:.4rem; right:.4rem; left:auto; font-variant-numeric:tabular-nums; }
-      .tile .incl { position:absolute; top:.35rem; right:.35rem; width:1.5rem; height:1.5rem; padding:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.6); border:1px solid var(--line); border-radius:.4rem; color:#fff; cursor:pointer; font-size:.8rem; }
+      /* Both tile controls keep a small visual badge but a full 44x44 hit area, so they
+         stay comfortably tappable without dominating the thumbnail. */
+      .tile .incl, .tile .select-control { position:absolute; width:44px; height:44px; padding:0; min-height:0;
+        display:flex; align-items:center; justify-content:center; background:none; border:0; cursor:pointer; }
+      .tile .incl::before, .tile .select-control::before { content:""; position:absolute; width:1.75rem; height:1.75rem;
+        border-radius:.4rem; background:rgba(0,0,0,.6); border:1px solid var(--line); z-index:-1; }
+      .tile .incl { top:-.25rem; right:-.25rem; color:#fff; font-size:.9rem; }
+      .tile .select-control { left:-.25rem; bottom:-.25rem; font-weight:800; color:#fff; }
+      .tile .select-control::before { border:2px solid #fff; background:rgba(0,0,0,.65); }
+      .tile.selected .select-control::before { background:var(--accent); border-color:var(--accent); }
+      /* Hidden until something is selected — six buttons and "0 selected" otherwise eat
+         a large slice of a phone viewport for no reason. */
+      #bulk-toolbar { display:none; align-items:center; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; padding:.7rem; border:1px solid var(--line); border-radius:.8rem; background:var(--panel); }
+      #grid-empty { border:1px dashed var(--line); border-radius:.8rem; padding:2rem 1rem; text-align:center; color:var(--muted); }
+      #selection-count { font-weight:700; }
+      #bulk-toolbar button:disabled { opacity:.45; cursor:not-allowed; }
+      #bulk-delete { color:#ff8b8b; }
       .tile.excluded img, .tile.excluded .ph { opacity:.3; filter:grayscale(1); }
-      #control-sheet-header { display:none; }
-      #controls-toggle { display:none; }
-      #controls-backdrop { display:none; }
-      #playback { margin-bottom:1rem; }
-      #playback button { font-size:1.15rem; line-height:1; padding:.35rem .7rem; }
+      .tile.selected { outline:3px solid var(--accent); outline-offset:1px; }
+      .tile .badge-transform { top:auto; bottom:2rem; left:.4rem; }
+      #media-transform-tools { margin:.75rem 0; }
+      body.controls-open { overflow:hidden; overscroll-behavior:none; }
+      #controls-backdrop {
+        display:block; position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.55);
+        opacity:0; pointer-events:none; transition:opacity .2s ease;
+      }
+      body.controls-open #controls-backdrop { opacity:1; pointer-events:auto; }
+      #control-sheet {
+        position:fixed; left:50%; right:auto; bottom:0; z-index:40; width:min(46rem,100%); max-height:min(86dvh,46rem);
+        display:flex; flex-direction:column; padding:.8rem 1rem; padding-bottom:calc(.9rem + env(safe-area-inset-bottom));
+        background:var(--glass); border:1px solid var(--line); border-bottom:0; border-radius:1.4rem 1.4rem 0 0;
+        box-shadow:0 -1.5rem 5rem rgba(0,0,0,.52); overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain;
+        -webkit-overflow-scrolling:touch; touch-action:pan-y; scroll-padding-bottom:calc(1rem + env(safe-area-inset-bottom));
+        backdrop-filter:blur(26px) saturate(1.15);
+        transform:translate(-50%,calc(100% + 1rem)); transition:transform .24s cubic-bezier(.2,.8,.2,1);
+      }
+      #control-sheet::before { content:""; width:2.6rem; height:.28rem; border-radius:999px; background:rgba(255,255,255,.24); align-self:center; margin:0 auto .55rem; flex-shrink:0; }
+      #control-sheet > * { flex-shrink:0; }
+      #control-sheet.open { transform:translate(-50%,0); }
+      #control-sheet[hidden] { display:none; }
+      #control-sheet-header { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.4rem 0 .75rem; margin-top:-.35rem; background:var(--glass); }
+      #control-sheet-header h2 { margin:0; font-size:1.05rem; letter-spacing:-.01em; }
+      #controls-close { width:44px; min-width:44px; height:44px; padding:0; border-radius:999px; background:rgba(255,255,255,.055); font-size:1.05rem; }
+      #playback { margin:0 0 .7rem; padding:.45rem; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.45rem; border:1px solid var(--line); border-radius:1rem; background:rgba(255,255,255,.03); }
+      .playback-description { margin:0; }
+      .playback-controls { display:flex; gap:.5rem; align-items:center; }
+      #playback button { min-width:44px; min-height:52px; font-size:1.25rem; line-height:1; padding:.35rem; border-radius:.8rem; background:rgba(255,255,255,.045); }
+      #playback button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      #playback button.video-seek { font-size:.92rem; font-weight:800; letter-spacing:-.03em; }
+      #video-scrubber { margin:0 0 .75rem; padding:.72rem .82rem; border:1px solid var(--line); border-radius:1rem; background:rgba(255,255,255,.03); }
+      .video-scrubber-times { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:.28rem; color:var(--muted); font-size:.76rem; font-variant-numeric:tabular-nums; }
+      #video-seek-range { width:100%; min-height:34px; margin:0; accent-color:var(--accent); cursor:pointer; }
+      #tv-volume-control { margin:0 0 .85rem; padding:.8rem .85rem; border:1px solid var(--line); border-radius:1rem; background:rgba(255,255,255,.03); }
+      .tv-volume-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.55rem; font-size:.82rem; font-weight:700; }
+      .tv-volume-row { display:grid; grid-template-columns:44px minmax(0,1fr) 3.2rem; gap:.65rem; align-items:center; }
+      #tv-volume-mute { width:44px; height:44px; padding:0; border-radius:999px; font-size:1.15rem; }
+      #tv-volume-range { width:100%; accent-color:var(--accent); }
+      #tv-volume-value { text-align:right; font-variant-numeric:tabular-nums; color:var(--muted); font-size:.82rem; }
       .tile.delete:hover { outline:3px solid #ff5a5a; }
       .row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
-      .panel { background:var(--panel); border:1px solid var(--line); border-radius:.8rem; padding:0; margin-bottom:1rem; overflow:hidden; }
+      .panel { background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:1rem; padding:0; margin-bottom:.7rem; overflow:hidden; }
       .panel-heading { margin:0; font-size:.95rem; }
-      .panel-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:1rem; border:0; border-radius:0; background:transparent; padding:1rem 1.1rem; text-align:left; font-weight:600; }
+      .panel-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:1rem; border:0; border-radius:0; background:transparent; padding:.85rem .95rem; text-align:left; font-weight:650; }
       .panel-toggle:hover { background:rgba(255,255,255,.03); }
       .panel-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
       .panel-chevron { transition:transform .2s ease; }
@@ -52,11 +118,120 @@
       label.field { display:flex; flex-direction:column; gap:.3rem; font-size:.8rem; color:var(--muted); }
       .muted { color:var(--muted); font-size:.85rem; }
       .seg button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+      .scaling-presets button { flex:1 1 8.5rem; }
+      .settings-fallback { margin-top:.65rem; }
+      .settings-fallback summary { color:var(--muted); cursor:pointer; font-size:.85rem; margin-bottom:.55rem; }
+      .active-crop-preview { border:1px solid var(--line); border-radius:1rem; padding:1rem; margin-bottom:1rem; background:rgba(255,255,255,.02); }
+      .active-crop-preview h2 { margin:.1rem 0 .75rem; font-size:1rem; }
+      .crop-preview { display:grid; gap:.5rem; margin-bottom:.9rem; }
+      .crop-preview-frame { position:relative; width:100%; aspect-ratio:var(--crop-aspect); max-height:20rem; overflow:hidden; border:1px solid var(--line); border-radius:.75rem; background:#05070b; touch-action:none; cursor:grab; }
+      .crop-preview-frame:active { cursor:grabbing; }
+      .crop-preview-frame:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      .crop-preview-media { position:absolute; top:50%; left:50%; max-width:none; user-select:none; pointer-events:none; will-change:transform,width,height; }
+      .crop-preview-bg { position:absolute; inset:-8%; width:116%; height:116%; object-fit:cover; filter:blur(18px) saturate(.9); opacity:.55; }
+      .crop-preview-mask { position:absolute; inset:0; box-shadow:inset 0 0 0 1px rgba(255,255,255,.18), inset 0 0 4rem rgba(0,0,0,.22); pointer-events:none; }
+      .crop-preview-empty { border:1px dashed var(--line); border-radius:.75rem; padding:1rem; text-align:center; }
+      .crop-preview-actions { flex-wrap:wrap; }
+      .crop-preview-actions button { min-width:44px; min-height:44px; }
+      /* The sheet owns scrolling so playback, face naming, volume and transform
+         controls move as one surface instead of fighting nested scroll areas. */
+      #settings { min-height:auto; overflow:visible; }
+      #toasts { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(1rem + env(safe-area-inset-bottom));
+        z-index:60; display:flex; flex-direction:column; gap:.5rem; width:min(92vw, 30rem); pointer-events:none; }
+      .toast { pointer-events:auto; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--accent);
+        border-radius:.7rem; padding:.7rem .9rem; box-shadow:0 .6rem 1.8rem rgba(0,0,0,.5);
+        display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; font-size:.92rem; }
+      .toast.error { border-left-color:#ff6b6b; }
+      .toast-msg { flex:1 1 12rem; }
+      .toast button { min-height:44px; padding:.4rem .8rem; }
+      .toast .danger { border-color:#ff6b6b; color:#ff9b9b; }
+      #live-cast { border:1px solid var(--line); border-radius:.8rem; padding:.75rem 1rem; margin-bottom:1rem; }
+      #live-cast .row { gap:.6rem; }
+      #live-cast-active { margin-top:.6rem; }
       #drop { border:2px dashed var(--line); border-radius:.8rem; padding:1.5rem; text-align:center; color:var(--muted); margin-bottom:1rem; position:relative; }
       #drop.over { border-color:var(--accent); color:var(--fg); }
       #drop.busy { border-color:var(--accent); opacity:.7; pointer-events:none; }
       #drop.busy::after { content:attr(data-status); position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(11,13,18,.85); border-radius:.8rem; color:var(--fg); }
       .people-controls select { font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:.6rem; padding:.45rem .7rem; }
+
+      #faces-control { margin:0 0 .8rem; padding:.75rem .82rem; border:1px solid var(--line); border-radius:1rem; background:rgba(255,255,255,.03); }
+      .faces-head { display:flex; align-items:center; gap:.55rem; }
+      #faces-toggle { min-height:44px; font-weight:750; }
+      #faces-toggle[aria-pressed="true"] { background:rgba(91,156,255,.18); border-color:rgba(91,156,255,.6); }
+      #faces-summary { margin-right:auto; }
+      #faces-rescan { min-height:44px; padding:.4rem .7rem; }
+      #faces-content { margin-top:.7rem; }
+      #faces-preview { position:relative; width:100%; overflow:hidden; border:1px solid var(--line); border-radius:.8rem; background:#000; }
+      #faces-video-preview { width:100%; height:100%; display:block; object-fit:contain; background:#000; }
+      #faces-overlay { position:absolute; inset:0; pointer-events:none; }
+      .face-box { position:absolute; min-width:0; min-height:0; padding:0; border:1px solid rgba(255,255,255,.86); border-radius:.38rem; background:rgba(91,156,255,.08); box-shadow:0 0 0 1px rgba(0,0,0,.28); pointer-events:auto; }
+      .face-box:hover, .face-box:focus-visible { border-color:#fff; background:rgba(91,156,255,.18); outline:none; }
+      #faces-list { display:grid; gap:.55rem; margin-top:.65rem; }
+      .faces-person { padding:.65rem; border:1px solid var(--line); border-radius:.8rem; background:rgba(0,0,0,.14); }
+      .faces-person-head { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(8rem,1fr) auto; gap:.5rem; align-items:center; }
+      .faces-person-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.82rem; }
+      .faces-person input { width:100%; min-width:0; min-height:44px; font:inherit; font-size:16px; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:.55rem; padding:.45rem .55rem; scroll-margin-block:6rem; }
+      .faces-person-save { min-height:40px; padding:.35rem .65rem; }
+      .faces-timestamps { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.5rem; }
+      .faces-timestamps button { min-height:34px; padding:.28rem .5rem; border-radius:999px; font-size:.74rem; font-variant-numeric:tabular-nums; }
+      .faces-empty { padding:.7rem; border:1px dashed var(--line); border-radius:.7rem; color:var(--muted); font-size:.82rem; text-align:center; }
+
+      .ops-dashboard { margin:0 0 1rem; padding:.9rem; border:1px solid var(--line); border-radius:1.05rem; background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.025)); box-shadow:0 14px 34px rgba(0,0,0,.16); }
+      .ops-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.7rem; }
+      .ops-title { display:flex; align-items:center; gap:.55rem; min-width:0; }
+      .ops-title strong { font-size:.95rem; }
+      .ops-version { color:var(--muted); font-size:.72rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+      #ops-refresh { width:40px; height:40px; padding:0; border-radius:999px; }
+      .ops-cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.55rem; }
+      .ops-card { min-width:0; padding:.75rem; border:1px solid var(--line); border-radius:.9rem; background:rgba(0,0,0,.16); }
+      .ops-card-label { display:flex; align-items:center; gap:.4rem; color:var(--muted); font-size:.72rem; margin-bottom:.35rem; }
+      .ops-card-value { font-weight:750; font-size:1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .ops-dot { width:.48rem; height:.48rem; border-radius:999px; background:#768091; box-shadow:0 0 0 4px rgba(118,128,145,.1); }
+      .ops-dot.online { background:#49d38a; box-shadow:0 0 0 4px rgba(73,211,138,.12); }
+      .ops-dot.offline { background:#ff7373; box-shadow:0 0 0 4px rgba(255,115,115,.1); }
+      .ops-storage-track { height:.32rem; margin-top:.5rem; background:rgba(255,255,255,.08); border-radius:999px; overflow:hidden; }
+      .ops-storage-fill { height:100%; width:0; background:var(--accent); border-radius:inherit; transition:width .25s ease; }
+      .ops-storage-fill.warning { background:#f3b84b; }
+      .ops-storage-fill.critical { background:#ff6b6b; }
+      .ops-now { display:grid; grid-template-columns:54px minmax(0,1fr); gap:.7rem; align-items:center; margin-top:.65rem; padding:.65rem; border:1px solid var(--line); border-radius:.9rem; background:rgba(0,0,0,.12); }
+      .ops-now img { width:54px; height:42px; object-fit:cover; border-radius:.55rem; background:#05070b; }
+      .ops-now-copy { min-width:0; }
+      .ops-now-copy strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .ops-now-copy span { display:block; color:var(--muted); font-size:.74rem; margin-top:.15rem; }
+      .ops-dashboard details { margin-top:.65rem; border-top:1px solid var(--line); padding-top:.55rem; }
+      .ops-dashboard summary { cursor:pointer; color:var(--muted); font-size:.78rem; font-weight:650; }
+      .ops-detail-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem; margin-top:.65rem; }
+      .ops-section { min-width:0; padding:.7rem; border:1px solid var(--line); border-radius:.85rem; background:rgba(0,0,0,.13); }
+      .ops-section h3 { margin:0 0 .55rem; font-size:.8rem; }
+      .ops-list { display:grid; gap:.4rem; }
+      .ops-list-row { display:flex; align-items:center; justify-content:space-between; gap:.55rem; min-width:0; font-size:.75rem; }
+      .ops-list-row .name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .ops-job { padding:.5rem; border:1px solid var(--line); border-radius:.7rem; background:rgba(255,255,255,.025); }
+      .ops-job-top { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+      .ops-job-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.76rem; font-weight:650; }
+      .ops-job-meta { color:var(--muted); font-size:.68rem; margin-top:.2rem; }
+      .ops-job-actions { display:flex; gap:.35rem; margin-top:.4rem; }
+      .ops-job-actions button { min-height:34px; padding:.28rem .55rem; font-size:.7rem; }
+      .ops-state { font-size:.66rem; padding:.13rem .38rem; border-radius:999px; background:rgba(255,255,255,.07); color:var(--muted); }
+      .ops-state.running { color:#a9c9ff; background:rgba(91,156,255,.14); }
+      .ops-state.completed { color:#82e1ae; background:rgba(73,211,138,.12); }
+      .ops-state.failed { color:#ff9b9b; background:rgba(255,107,107,.12); }
+      .ops-actions { display:flex; flex-wrap:wrap; gap:.4rem; }
+      .ops-actions button { flex:1 1 8rem; min-height:40px; padding:.4rem .65rem; font-size:.74rem; }
+      .ops-note { margin-top:.45rem; color:var(--muted); font-size:.68rem; line-height:1.35; }
+      .library-panel-content { padding:1rem; }
+      .library-panel-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.8rem; }
+      .library-panel-head h2 { margin:0; font-size:1rem; }
+      .library-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:.7rem; align-items:end; }
+      .library-filters select, .library-filters input { width:100%; box-sizing:border-box; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:.6rem; padding:.52rem .65rem; }
+      .date-presets { margin-top:.75rem; }
+      .date-presets button { padding:.42rem .7rem; font-size:.82rem; }
+      #media-filter-summary { margin-left:auto; }
+      #trash-grid { margin-top:.8rem; }
+      #trash-grid .tile { aspect-ratio:1; }
+      #trash-delete, #trash-empty { color:#ff8b8b; }
+      #trash-actions button:disabled { opacity:.45; cursor:not-allowed; }
+      .trash-expiry { position:absolute; left:.4rem; bottom:.4rem; background:rgba(0,0,0,.72); border-radius:.4rem; padding:.15rem .4rem; font-size:.68rem; }
       .hidden { display:none !important; }
       a { color:var(--accent); }
       #login { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; z-index:50; }
@@ -64,91 +239,454 @@
       #login h2 { margin:0; font-size:1.1rem; }
       #login input { font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:.6rem; padding:.6rem .8rem; }
       #login #login-err { color:#ff6b6b; min-height:1em; }
+      #login .google-btn { display:flex; align-items:center; justify-content:center; gap:.55rem;
+        background:#fff; color:#1f1f1f; border:1px solid var(--line); border-radius:.6rem;
+        padding:.6rem .8rem; font-weight:600; text-decoration:none; }
+      #login .google-btn:hover { background:#f1f3f6; }
+      #login #login-divider { text-align:center; }
       @media (max-width: 700px) {
-        body.controls-open { overflow:hidden; }
         header { gap:.5rem; padding:.75rem; z-index:20; }
         header h1 { font-size:1rem; }
-        .modes { gap:.35rem; }
-        .modes button { padding:.5rem .65rem; }
         button { min-height:44px; }
         main { padding:.75rem .75rem 5.25rem; }
+        .ops-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .ops-detail-grid { grid-template-columns:1fr; }
+        .ops-now { grid-template-columns:46px minmax(0,1fr); }
+        .ops-now img { width:46px; height:38px; }
         #drop { margin-bottom:.65rem; padding:1rem; }
-        #hint { margin:.5rem 0 .75rem; }
-        #controls-toggle {
-          display:block; position:fixed; right:1rem; bottom:1rem; z-index:35;
-          min-width:7.25rem; box-shadow:0 .75rem 2rem rgba(0,0,0,.45);
-          background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700;
-        }
-        #controls-backdrop {
-          display:block; position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.55);
-          opacity:0; pointer-events:none; transition:opacity .2s ease;
-        }
-        body.controls-open #controls-backdrop { opacity:1; pointer-events:auto; }
-        #control-sheet {
-          position:fixed; left:0; right:0; bottom:0; z-index:40; max-height:min(82vh, 42rem);
-          display:flex; flex-direction:column; padding:.75rem; padding-bottom:calc(.75rem + env(safe-area-inset-bottom));
-          background:var(--bg); border-top:1px solid var(--line); border-radius:1rem 1rem 0 0;
-          box-shadow:0 -1rem 3rem rgba(0,0,0,.5); overflow:hidden;
-          transform:translateY(calc(100% + 1rem)); transition:transform .24s ease;
-        }
-        #control-sheet.open { transform:translateY(0); }
-        #control-sheet-header { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.1rem .15rem .65rem; }
-        #control-sheet-header h2 { margin:0; font-size:1rem; }
-        #controls-close { min-width:44px; padding:.45rem .75rem; }
-        #playback {
-          order:1; position:sticky; top:0; z-index:1; margin:0 0 .75rem; padding:.65rem;
-          background:var(--panel); border:1px solid var(--line); border-radius:.8rem;
-        }
-        #playback button { min-width:44px; min-height:44px; padding:.45rem .7rem; }
-        #playback .muted { flex-basis:100%; margin-left:0 !important; }
-        #settings { order:2; min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; padding-bottom:.25rem; }
+        #playback { grid-template-columns:repeat(4,minmax(0,1fr)); }
+        #playback button { padding:.35rem; }
+        #control-sheet { max-height:calc(100dvh - .75rem - env(safe-area-inset-top)); }
+        .faces-person-head { grid-template-columns:minmax(0,1fr) auto; }
+        .faces-person-name { grid-column:1 / -1; }
+        #settings { padding-bottom:.25rem; }
         #settings .panel:last-child { margin-bottom:0; }
         .grid { grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:.5rem; }
       }
     </style>
   </head>
-  <body>
-    <header>
-      <h1>4KFrame <span class="muted">Enhanced</span></h1>
-      <div class="modes seg">
-        <button data-mode="cast" class="active">Cast</button>
-        <button data-mode="view">View</button>
-        <button data-mode="delete">Delete</button>
-      </div>
-      <button id="cast-device" class="hidden" title="Cast the frame to a TV" style="margin-left:.5rem">▶ Cast device</button>
-      <button id="logout" class="hidden" title="Lock the admin" style="margin-left:.5rem">🔒</button>
+  <body data-screen="loading">
+    <header id="frame-header">
+      <h1><span data-symbol="copy"></span>4KFrame</h1>
+      <button id="tv-state" type="button" aria-label="View TV connection status">Checking TV…</button>
     </header>
     <div id="login" class="hidden">
       <form id="login-form">
         <h2>4KFrame · Admin</h2>
+        <a id="login-google" class="google-btn hidden" href="/api/auth/google/start">
+          <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          Sign in with Google
+        </a>
+        <div class="muted hidden" id="login-divider">— or —</div>
         <input id="login-pw" type="password" placeholder="Password" autocomplete="current-password" />
-        <button type="submit">Unlock</button>
+        <button id="login-submit" type="submit">Unlock</button>
         <div class="muted" id="login-err"></div>
       </form>
     </div>
     <script async src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
-    <main>
-      <div id="drop">Drag &amp; drop photos or videos here, or
-        <label style="color:var(--accent);cursor:pointer">browse<input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
+    <main id="workspace">
+      <div id="start-message" role="status"><p>Connecting to your frame…</p>
+        <button id="retry-start" type="button" hidden>Try again</button>
       </div>
-      <button id="controls-toggle" type="button" aria-controls="control-sheet" aria-expanded="false">Controls</button>
+      <div id="mini-player" hidden></div>
+      <section id="now-playing-page" data-view="remote" aria-label="Remote" hidden></section>
+      <section id="more-page" data-view="more" hidden>
+        <div class="page-title"><h2>More</h2>
+          <button id="cast-device" class="hidden" title="Cast the frame to a TV">Cast TV</button>
+          <button id="logout" class="hidden" title="Lock the admin" aria-label="Lock the admin"><span data-symbol="lock"></span>Lock</button>
+        </div>
+        <div class="manage-links">
+          <button id="show-favorites"><span data-symbol="star"></span>Favorites</button>
+          <button id="show-trash"><span data-symbol="trash"></span>Trash</button>
+          <button id="show-dates"><span data-symbol="calendar-days"></span>Clean up by date</button>
+          <button id="show-duplicates"><span data-symbol="copy"></span>Duplicates</button>
+        </div>
+
+      <!-- On phones the drop zone, Live Cast and the settings launcher share one row of
+           buttons instead of three stacked blocks. controlSheet.ts adds the launcher here. -->
+      <div id="add-media" role="group" aria-label="Add media and open settings">
+      <div id="drop"><span class="drop-long">Drag &amp; drop photos or videos here, or </span>
+        <label class="drop-browse"><span class="drop-browse-text">browse</span><span class="drop-upload-text"><span data-symbol="upload"></span> Upload</span><input id="file" type="file" accept="image/*,video/*" multiple hidden /></label>
+      </div>
+      <section id="live-cast" aria-label="Live cast">
+        <div class="row">
+          <button id="live-cast-btn" type="button"><span data-symbol="camera"></span> Live Cast</button>
+          <span class="muted live-cast-help">Show a photo or short clip on the frame now — not saved to the library.</span>
+          <!-- No `capture` attribute: it would force the camera and hide the gallery,
+               so an already-taken photo could not be chosen. -->
+          <input id="live-cast-file" type="file" accept="image/*,video/*" hidden />
+        </div>
+        <div class="row hidden" id="live-cast-active">
+          <span class="muted" id="live-cast-status"></span>
+          <button id="live-cast-stop" type="button">Stop</button>
+        </div>
+      </section>
+      </div>
+
+      <section id="ops-dashboard" class="ops-dashboard" aria-label="Frame operations dashboard">
+        <div class="ops-head">
+          <div class="ops-title">
+            <strong>Frame status</strong>
+            <span id="ops-version" class="ops-version">—</span>
+          </div>
+          <button id="ops-refresh" type="button" aria-label="Refresh frame status">↻</button>
+        </div>
+        <div class="ops-cards">
+          <div class="ops-card">
+            <div class="ops-card-label"><span id="ops-frame-dot" class="ops-dot"></span>Frame</div>
+            <div id="ops-frame-state" class="ops-card-value">Checking…</div>
+          </div>
+          <div class="ops-card">
+            <div class="ops-card-label">Storage</div>
+            <div id="ops-storage-value" class="ops-card-value">—</div>
+            <div class="ops-storage-track" aria-hidden="true"><div id="ops-storage-fill" class="ops-storage-fill"></div></div>
+          </div>
+          <div class="ops-card">
+            <div class="ops-card-label">Library</div>
+            <div id="ops-library-value" class="ops-card-value">—</div>
+          </div>
+          <div class="ops-card">
+            <div class="ops-card-label">Processing</div>
+            <div id="ops-jobs-value" class="ops-card-value">—</div>
+          </div>
+        </div>
+        <details id="ops-details">
+          <summary>More status, storage &amp; backup</summary>
+          <!-- Lifetime counts and the now-playing card were always open above the library,
+               pushing it down most of a phone screen; the dock already shows what is on TV. -->
+          <div class="activity-overview" aria-label="Lifetime recorded media activity">
+            <div><strong id="activity-total-views">0</strong><span>Photo views</span></div>
+            <div><strong id="activity-total-plays">0</strong><span>Video plays</span></div>
+            <div><strong id="activity-total-clicks">0</strong><span>Clicks</span></div>
+            <div><strong id="activity-total-selections">0</strong><span>Selections</span></div>
+          </div>
+          <div class="ops-now">
+            <img id="ops-now-thumb" alt="" hidden />
+            <div id="ops-now-placeholder" style="width:54px;height:42px;border-radius:.55rem;background:#05070b;display:grid;place-items:center;color:var(--muted)">—</div>
+            <div class="ops-now-copy">
+              <strong id="ops-now-title">Nothing playing</strong>
+              <span id="ops-now-meta">Waiting for frame state</span>
+            </div>
+          </div>
+          <div class="ops-detail-grid">
+            <section class="ops-section">
+              <h3>Largest media</h3>
+              <div id="ops-largest" class="ops-list"><span class="muted">No size data yet.</span></div>
+            </section>
+            <section class="ops-section">
+              <div class="row" style="justify-content:space-between;margin-bottom:.55rem">
+                <h3 style="margin:0">Processing jobs</h3>
+                <button id="ops-clear-jobs" type="button">Clear finished</button>
+              </div>
+              <div id="ops-jobs" class="ops-list"><span class="muted">No jobs.</span></div>
+            </section>
+            <section class="ops-section">
+              <h3>Backup & restore</h3>
+              <div class="ops-actions">
+                <button id="ops-download-backup" type="button">Download backup</button>
+                <button id="ops-snapshot" type="button">Save snapshot</button>
+                <button id="ops-restore-pick" type="button">Restore backup</button>
+              </div>
+              <input id="ops-restore-file" type="file" accept="application/json,.json" hidden />
+              <div id="ops-backup-meta" class="ops-note">Daily settings/catalog snapshots are stored on the Railway volume. Downloaded backups do not include media bytes or authentication secrets.</div>
+            </section>
+          </div>
+        </details>
+      </section>
+      </section>
       <div id="controls-backdrop" aria-hidden="true"></div>
-      <section id="control-sheet" aria-label="Frame controls">
+      <section id="control-sheet" role="dialog" aria-modal="true" aria-label="Frame controls" aria-hidden="true" hidden inert>
         <div id="control-sheet-header">
           <h2>Controls</h2>
           <button id="controls-close" type="button" aria-label="Close controls">✕</button>
         </div>
+        <button id="remote-now-playing" type="button" aria-label="Go to media currently playing on TV" disabled>
+          <span class="remote-now-art"><img id="remote-now-thumb" alt="" hidden /><span id="remote-now-placeholder" aria-hidden="true">▧</span></span>
+          <span class="remote-now-info"><small>NOW PLAYING ON TV</small><strong id="remote-now-name">Nothing playing</strong><span>Find in library</span></span>
+          <span class="remote-now-arrow" aria-hidden="true">›</span>
+        </button>
+        <div id="playback">
+          <button id="pb-prev" title="Previous slideshow item" aria-label="Previous slideshow item">⏮</button>
+          <button id="pb-play" title="Play / Pause" aria-label="Pause slideshow">⏸</button>
+          <button id="pb-next" title="Next slideshow item" aria-label="Next slideshow item">⏭</button>
+          <button id="pb-loop" title="Loop the current item" aria-label="Loop the current item" aria-pressed="false">🔁</button>
+        </div>
+        <section id="remote-framing" aria-label="Direct TV zoom and pan">
+          <!-- Reset sits apart from the arrow pad: in the pad's centre it was hit whenever a
+               thumb slid off an arrow, and it snaps the TV back to full frame. -->
+          <div class="remote-framing-head"><strong>Frame position</strong><small>Hold to adjust</small><button type="button" class="remote-framing-reset" data-remote-crop-action="reset" aria-label="Reset zoom and pan to center" disabled>◎ Reset</button></div>
+          <div class="remote-framing-body">
+            <div class="remote-pan-keys" role="group" aria-label="Up and down zoom, left and right pan">
+              <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in (up arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+              <button type="button" data-remote-crop-action="pan-left" aria-label="Pan left" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+              <span class="remote-pan-center" aria-hidden="true"></span>
+              <button type="button" data-remote-crop-action="pan-right" aria-label="Pan right" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+              <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out (down arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            </div>
+            <div class="remote-zoom-keys" role="group" aria-label="Zoom rocker">
+              <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in" disabled><span aria-hidden="true">+</span></button>
+              <div class="remote-zoom-readout"><small>ZOOM</small><strong id="remote-zoom-value" aria-live="polite">100%</strong></div>
+              <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out" disabled><span aria-hidden="true">−</span></button>
+            </div>
+          </div>
+          <div id="remote-framing-status" class="muted" role="status">▲ zooms in, ▼ zooms out, ◀ ▶ pan.</div>
+        </section>
+        <nav id="remote-transport" aria-label="Remote media navigation">
+          <button id="remote-prev" class="handheld-key" type="button" aria-label="Previous media" data-label="Previous" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v14H4zM20 5 8 12l12 7z"/></svg></button>
+          <button id="remote-play" class="handheld-key handheld-primary" type="button" aria-label="Pause playback" data-label="Pause" data-paused="false" disabled><svg class="remote-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><svg class="remote-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l14-8z"/></svg></button>
+          <button id="remote-next" class="handheld-key" type="button" aria-label="Next media" data-label="Next" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h3v14h-3zM4 5l12 7-12 7z"/></svg></button>
+          <button id="remote-repeat" class="handheld-key" type="button" aria-label="Repeat current media" aria-pressed="false" data-label="Repeat" disabled><svg class="remote-icon-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l4 4-4 4M21 7H7a4 4 0 0 0-4 4v1M7 21l-4-4 4-4M3 17h14a4 4 0 0 0 4-4v-1"/></svg></button>
+        </nav>
+        <section id="video-scrubber" class="hidden" aria-label="Video timeline">
+          <div class="video-scrubber-times">
+            <span id="video-current-time">0:00</span>
+            <span id="video-duration">0:00</span>
+          </div>
+          <input id="video-seek-range" type="range" min="0" max="1000" step="1" value="0" aria-label="Video position" />
+          <div id="remote-video-seek-keys" role="group" aria-label="Video seeking">
+            <button id="remote-seek-back" type="button" aria-label="Rewind 10 seconds" disabled>↶ 10s</button>
+            <button id="remote-seek-forward" type="button" aria-label="Fast forward 10 seconds" disabled>10s ↷</button>
+          </div>
+        </section>
+        <section id="faces-control" class="hidden" aria-label="Video faces">
+          <div class="faces-head">
+            <button id="faces-toggle" type="button" aria-pressed="false" aria-controls="faces-content">👤 Faces</button>
+            <span id="faces-summary" class="muted">Not scanned</span>
+            <button id="faces-rescan" type="button">Scan video</button>
+          </div>
+          <div id="faces-content" hidden>
+            <div id="faces-preview">
+              <video id="faces-video-preview" muted playsinline preload="metadata"></video>
+              <div id="faces-overlay" aria-label="Detected face boxes"></div>
+            </div>
+            <datalist id="faces-known-labels"></datalist>
+            <div id="faces-list"></div>
+          </div>
+        </section>
+        <section id="tv-volume-control" class="hidden" aria-label="TV video volume">
+          <div class="tv-volume-head"><span>TV volume</span><span class="muted">Video</span></div>
+          <div class="tv-volume-row">
+            <button id="tv-volume-mute" type="button" aria-label="Mute TV video" aria-pressed="false">🔊</button>
+            <button id="remote-volume-down" class="remote-volume-key" type="button" aria-label="Decrease TV video volume">−</button>
+            <input id="tv-volume-range" type="range" min="0" max="100" step="1" value="100" aria-label="TV video volume" />
+            <button id="remote-volume-up" class="remote-volume-key" type="button" aria-label="Increase TV video volume">+</button>
+            <span id="tv-volume-value">100%</span>
+          </div>
+        </section>
         <div id="settings"></div>
-        <div id="playback" class="row">
-          <button id="pb-prev" title="Previous">⏮</button>
-          <button id="pb-play" title="Play / Pause">⏸</button>
-          <button id="pb-next" title="Next">⏭</button>
-          <button id="pb-loop" title="Loop the current item">🔁</button>
-          <span class="muted" style="margin-left:.25rem">Skip / pause / loop the frame</span>
+      </section>
+      <section id="favorites-page" data-view="favorites" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Play favorites</h2></div>
+      <section id="favorites-panel" aria-label="Favorites playback">
+        <div class="favorites-heading">
+          <h2><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1z" fill="currentColor" stroke="none"/></svg>Favorites <span id="favorites-total">0</span></h2>
+          <button id="favorites-filter" type="button" aria-pressed="false">Show favorites</button>
+          <button id="favorites-select" type="button" aria-pressed="false">Select media</button>
+        </div>
+        <p class="muted favorites-help" id="favorites-help">Uploads start starred. Unstar a card to skip it in automatic playback.</p>
+        <div class="favorites-options">
+          <label class="field">Play on TV
+            <select id="favorites-media"><option value="both">All media</option><option value="photos">Photos only</option><option value="videos">Videos only</option></select>
+          </label>
+          <label class="field">Play order
+            <select id="favorites-sort"><option value="library">Library order</option><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="filename">Name A–Z</option></select>
+          </label>
+          <button id="favorites-ordered" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18l15-9z" fill="currentColor" stroke="none"/></svg>Play in order</button>
+          <button id="favorites-shuffle" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3.5-1 5-3.5M14 9c1.5-2 2.5-3 4-3h3m-3-3 3 3-3 3"/></svg>Shuffle</button>
+        </div>
+        <p id="favorites-status" class="muted favorites-help" aria-live="polite">Save favorites to start a slideshow.</p>
+      </section>
+      </section>
+      <section data-view="filters" hidden>
+      <section class="panel" id="media-filter-panel" aria-label="Media library filters">
+        <div class="library-panel-content">
+          <button type="button" id="filter-back" aria-label="Close filters"></button>
+          <div class="library-panel-head">
+            <h2>Filter media</h2>
+            <button id="media-filter-reset" type="button">Reset</button>
+          </div>
+          <select id="media-kind-filter" aria-label="Media type" hidden>
+            <option value="all">All media</option>
+            <option value="photo">Photos only</option>
+            <option value="video">Videos only</option>
+          </select>
+          <div class="find-switch" role="group" aria-label="Media type">
+            <button type="button" data-find-kind="all" aria-pressed="true">All media</button>
+            <button type="button" data-find-kind="photo" aria-pressed="false">Photos</button>
+            <button type="button" data-find-kind="video" aria-pressed="false">Videos</button>
+          </div>
+          <div id="size-filters">
+            <h3>File size <span id="size-filter-label"></span></h3>
+            <div class="size-bounds">
+              <div>
+                <label for="media-size-min">Minimum</label>
+                <div class="size-bound">
+                  <input id="media-size-min" type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="0" aria-describedby="size-help size-error" />
+                  <select id="media-size-min-unit" aria-label="Minimum size unit">
+                    <option>KB</option><option selected>MB</option><option>GB</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label for="media-size-max">Maximum</label>
+                <div class="size-bound">
+                  <input id="media-size-max" type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="Any" aria-describedby="size-help size-error" />
+                  <select id="media-size-max-unit" aria-label="Maximum size unit">
+                    <option>KB</option><option selected>MB</option><option>GB</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div id="size-slider" role="group" aria-label="File size range">
+              <div class="size-slider-track" aria-hidden="true"></div>
+              <input id="media-size-low" type="range" min="0" max="1000" value="0" aria-label="Smallest file size" />
+              <input id="media-size-high" type="range" min="0" max="1000" value="1000" aria-label="Largest file size" />
+            </div>
+            <div id="size-slider-readout" aria-hidden="true" hidden></div>
+            <div id="size-error" role="alert"></div>
+          </div>
+          <div id="find-date">
+            <div class="find-heading">
+              <h3 id="find-date-label">Upload date</h3>
+              <div class="find-switch" role="group" aria-label="Date selection">
+                <button type="button" id="find-month" aria-pressed="true">Month</button>
+                <button type="button" id="find-range" aria-pressed="false">Range</button>
+              </div>
+            </div>
+            <div id="find-month-field">
+              <input id="media-month" type="month" aria-label="Whole month" min="0001-01" max="9999-12" placeholder="YYYY-MM" />
+              <button type="button" id="clear-month" aria-label="Clear month" hidden></button>
+            </div>
+            <div id="find-range-fields" class="library-filters" hidden>
+              <label class="field">From<input id="media-date-start" type="date" /></label>
+              <label class="field">To<input id="media-date-end" type="date" /></label>
+            </div>
+            <div id="date-filter-error" role="alert"></div>
+          </div>
+          <div id="find-people">
+            <div class="find-heading">
+              <h3>People</h3>
+              <button type="button" id="find-auto" aria-controls="people-panel"><span>Face matching</span></button>
+            </div>
+            <div id="find-groups" role="group" aria-label="Filter by face"></div>
+            <button type="button" id="find-clear-person" hidden></button>
+          </div>
+          <details id="find-more" class="activity-details">
+            <summary>More filters <span id="find-active"></span></summary>
+            <div class="activity-search-row">
+              <label class="field activity-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0zm-2 5 6 6"/></svg><input aria-label="Search media" id="media-search" type="search" maxlength="200" placeholder="Search by filename or caption" autocomplete="off" /></label>
+              <label class="field">Sort by
+                <select id="media-sort">
+                  <option value="date-desc">Newest first</option>
+                  <option value="date-asc">Oldest first</option>
+                  <option value="filename-asc">Name A–Z</option>
+                  <option value="filename-desc">Name Z–A</option>
+                  <option value="size-desc">Largest first</option>
+                  <option value="size-asc">Smallest first</option>
+                  <option value="resolution-desc">Resolution ↓</option>
+                  <option value="views-desc">Most viewed</option>
+                  <option value="views-asc">Least viewed</option>
+                  <option value="clicks-desc">Most clicks</option>
+                  <option value="clicks-asc">Fewest clicks</option>
+                  <option value="selections-desc">Most selected</option>
+                  <option value="selections-asc">Least selected</option>
+                  <option value="recent-viewed">Last viewed</option>
+                </select>
+              </label>
+            </div>
+            <label id="find-fav"><input type="checkbox" id="find-favorites" /> Favorites only</label>
+            <details id="activity-filters" class="activity-details">
+              <summary>Activity <span id="activity-filter-label">Any count</span></summary>
+              <div class="activity-shortcuts" role="group" aria-label="Quick activity filters">
+                <button type="button" data-activity-preset="all">Any count</button>
+                <button type="button" data-activity-preset="unviewed" title="Never viewed or played" aria-label="Never viewed or played">Never viewed</button>
+                <button type="button" data-activity-preset="unclicked">Never clicked</button>
+                <button type="button" data-activity-preset="unselected">Never selected</button>
+              </div>
+              <details id="activity-ranges" class="activity-details">
+                <summary>Count ranges</summary>
+                <form id="activity-filter-form">
+                  <div class="activity-range-grid">
+                    <fieldset><legend>Views / plays</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxViews" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                    <fieldset><legend>Clicks</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxClicks" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                    <fieldset><legend>Selections</legend><div class="count-range-row">
+                      <label>Minimum<input id="activity-minSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="0" /></label>
+                      <label>Maximum<input id="activity-maxSelections" type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" placeholder="Any" /></label>
+                    </div></fieldset>
+                  </div>
+                  <button type="submit">Apply count filters</button>
+                  <span id="activity-filter-error" role="alert"></span>
+                </form>
+                <p class="muted activity-help">Views include video plays on TV. Clicks count previews and play requests. Selections count each time you add an item to a selection.</p>
+              </details>
+            </details>
+            <details class="activity-details">
+              <summary>Quick file sizes</summary>
+              <p id="size-help">Drag either handle or type exact limits. Both limits are included. Any size also includes items with no recorded size.</p>
+              <div id="media-size-filter" role="group" aria-label="Quick file sizes"></div>
+              <div id="size-matches" role="status"></div>
+            </details>
+            <details class="activity-details" id="date-filters">
+              <summary>Dates, source &amp; cleanup</summary>
+              <div class="library-filters">
+                <label class="field">Date based on
+                  <select id="media-date-field">
+                    <option value="uploaded">Upload date</option>
+                    <option value="created">Original date</option>
+                  </select>
+                </label>
+                <label class="field">Uploader / source
+                  <select id="media-uploader-filter"><option value="all">All uploaders</option></select>
+                </label>
+                <label class="field">Storage
+                  <select id="media-storage-filter"><option value="all">All storage</option></select>
+                </label>
+              </div>
+              <div class="row date-presets" aria-label="Quick date ranges">
+                <button type="button" data-date-preset="today">Today</button>
+                <button type="button" data-date-preset="7-days">Last 7 days</button>
+                <button type="button" data-date-preset="30-days">Last 30 days</button>
+                <button type="button" data-date-preset="this-month">This month</button>
+                <button type="button" data-date-preset="last-month">Previous month</button>
+                <button type="button" data-date-preset="clear">Any date</button>
+              </div>
+              <p class="muted date-help">Choose a month or both dates to review all matching items. Both days are included. Missing original dates use the library date.</p>
+              <p class="date-help" id="size-trash-note" hidden>Trash opens with the selected dates only. Check the new count before deleting permanently.</p>
+              <div class="date-actions">
+                <button type="button" id="media-date-delete" disabled>Review for Trash</button>
+                <button type="button" id="open-trash">Open Trash</button>
+              </div>
+            </details>
+            <div class="activity-result-row">
+              <span class="muted" id="media-filter-summary" role="status">All media</span>
+              <button type="button" id="activity-now" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v13H3zM8 21h8"/></svg>Now playing</button>
+              <button id="activity-update" type="button" hidden>Activity changed · update results</button>
+            </div>
+          </details>
+          <span id="activity-sync-status" class="muted" role="status"></span>
+          <div class="find-footer">
+            <button id="media-results" type="button" aria-controls="grid" aria-live="polite" disabled>Checking media…</button>
+          </div>
         </div>
       </section>
-      <section class="panel" id="people-panel">
-        <h2>Smart Face Match</h2>
+      </section>
+      <section data-view="people" hidden>
+      <details class="panel activity-details" id="people-panel">
+        <summary>People &amp; face matches <span id="face-match-count"></span></summary>
+        <div class="scan-overview">
+          <strong id="face-scan-title">Auto face match</strong>
+          <button id="face-scan-action" type="button" hidden>Scan existing media</button>
+          <span id="face-scan-status" role="status">Checking scanner…</span>
+          <progress id="face-progress" aria-label="Media scanned" hidden></progress>
+        </div>
+        <p class="muted" id="face-match-help">Tap a group to see possible matches.</p>
+        <div id="face-groups" role="group" aria-label="Possible face matches"></div>
         <div class="row people-controls">
           <label class="field">People filter
             <select id="people-filter">
@@ -161,12 +699,148 @@
           <label class="field">Label
             <select id="label-filter" disabled><option value="">Any label</option></select>
           </label>
-          <span class="muted" id="people-summary">Face matching is opt-in on the server.</span>
+          <span class="muted" id="people-summary"></span>
         </div>
+      </details>
+      <button id="people-results" class="frame-primary" type="button">Show results</button>
       </section>
-      <p class="muted" id="hint">Cast mode: click a photo to show it on the frame.</p>
-      <div id="grid" class="grid"></div>
+      <section data-view="duplicates" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Check duplicates</h2></div>
+      <details class="panel activity-details" id="duplicates-panel">
+        <summary>Duplicate names <span id="duplicate-count"></span></summary>
+        <p class="muted duplicate-help">Files whose names match apart from copy markers such as (1), (2), [3], copy, Copy of or ~2. A trailing -1 or _2 counts only when the plain name is also in the library. Photos and videos are compared separately. The file marked Keep stays; nothing is selected until you choose.</p>
+        <div class="row duplicate-actions">
+          <button id="duplicate-select-extras" type="button">Select extra copies</button>
+          <label class="duplicate-same"><input id="duplicate-same-size" type="checkbox" checked /> Only copies the same size as the kept file</label>
+        </div>
+        <div id="duplicate-groups" role="group" aria-label="Duplicate name groups"></div>
+        <div class="row duplicate-actions">
+          <span id="duplicate-status" role="status"></span>
+          <button id="duplicate-clear" type="button" disabled>Clear</button>
+          <button id="duplicate-trash" type="button" class="danger" disabled>Move to Trash…</button>
+        </div>
+      </details>
+      </section>
+      <section id="library-page" data-view="library" aria-label="Media library" hidden>
+        <div class="page-title gallery-title">
+          <button id="gallery-back" type="button" aria-label="Back" hidden><span data-symbol="chevron-left"></span></button>
+          <h2 id="gallery-title">Library</h2>
+          <span id="gallery-total"></span>
+          <button class="frame-link" id="open-filters" type="button"><span data-symbol="sliders-horizontal"></span>Filters</button>
+          <button id="library-upload" class="frame-add" type="button" aria-label="Upload media"><span data-symbol="plus"></span></button>
+        </div>
+        <div id="media-kinds" role="group" aria-label="Browse library">
+          <button data-browse="all">All media</button><button data-browse="photo">Photos</button>
+          <button data-browse="video">Videos</button><button data-browse="favorites">Favorites</button>
+        </div>
+        <div id="filter-chips" aria-label="Active filters"></div>
+        <button id="return-to-library" type="button" hidden>Back to results</button>
+        <div class="gallery-tools">
+          <button id="clear-selection" type="button" aria-label="Clear selection" hidden><span data-symbol="circle-check"></span><span id="selection-count" aria-live="polite"></span></button>
+          <label id="gallery-sort-wrap"><select id="gallery-sort" aria-label="Sort results"></select><span data-symbol="chevron-down"></span></label>
+          <button id="gallery-look" type="button" aria-label="Show media details" aria-pressed="false"><span data-symbol="list"></span></button>
+          <button id="select-visible" type="button" class="frame-link">Select all</button>
+        </div>
+      <!-- Rotate and flip change the TV's current item when nothing is selected, so they stay
+           folded behind one toggle instead of sitting right above the grid. -->
+      <div id="media-transform-tools" class="row" role="toolbar" aria-label="Media orientation controls">
+        <button id="media-select" type="button" aria-label="Toggle media selection mode">Select</button>
+        <button id="media-orient-toggle" type="button" aria-expanded="false" aria-controls="media-transform-tools">Rotate / flip…</button>
+        <button id="media-rotate-left" type="button" aria-label="Rotate selected media left 90 degrees">↶ Rotate left</button>
+        <button id="media-rotate-right" type="button" aria-label="Rotate selected media right 90 degrees">↷ Rotate right</button>
+        <button id="media-flip-horizontal" type="button" aria-label="Flip selected media horizontally">↔ Flip horizontal</button>
+        <button id="media-flip-vertical" type="button" aria-label="Flip selected media vertically">↕ Flip vertical</button>
+        <span id="media-selection-count" class="muted">Current item</span>
+      </div>
+      <div id="bulk-toolbar" role="toolbar" aria-label="Selected media actions">
+        <button id="bulk-queue" type="button" class="frame-primary" data-requires-selection disabled><span data-symbol="list-plus"></span>Add to queue</button>
+        <button id="bulk-favorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Favorite</button>
+        <button id="bulk-unfavorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Unfavorite</button>
+        <button id="bulk-play" type="button" data-requires-selection disabled><span data-symbol="play"></span>Play</button>
+        <button id="bulk-delete" type="button" data-requires-selection disabled><span data-symbol="trash"></span>Move to Trash</button>
+      </div>
+      <div id="grid" tabindex="-1" class="grid"></div>
+      <button id="media-load-more" type="button" hidden>Show more</button>
+      <button id="play-results" class="frame-primary" type="button" hidden>Play matches</button>
+      </section>
+      <section data-view="trash" hidden>
+      <div class="page-title"><button data-back aria-label="Back"><span data-symbol="chevron-left"></span></button><h2>Trash</h2></div>
+      <!-- Trash is closed until asked for (Open Trash also opens it); its permanent actions no
+           longer sit at the bottom of every scroll through the library. -->
+      <details class="panel activity-details" id="trash-panel">
+        <summary>Trash <span class="muted" id="trash-summary">0 items · retained 30 days</span></summary>
+        <div class="library-panel-content">
+          <div class="library-filters">
+            <label class="field">Date based on
+              <select id="trash-date-field">
+                <option value="uploaded">Upload date</option>
+                <option value="created">Original date</option>
+                <option value="trashed">Moved to Trash</option>
+              </select>
+            </label>
+            <label class="field">Whole month
+              <input id="trash-month" type="month" min="0001-01" max="9999-12" placeholder="YYYY-MM" />
+            </label>
+            <label class="field">From<input id="trash-date-start" type="date" /></label>
+            <label class="field">To<input id="trash-date-end" type="date" /></label>
+          </div>
+          <div id="trash-filter-error" role="alert"></div>
+          <p class="muted date-help">Trash has separate filters. Choose a month or both dates to review permanent deletion. Missing original dates use the library date.</p>
+          <div class="date-actions">
+            <button type="button" id="trash-date-delete" disabled>Review permanent deletion</button>
+            <button type="button" id="trash-reset">Clear dates</button>
+          </div>
+          <div class="row" id="trash-actions" role="toolbar" aria-label="Trash actions">
+            <button id="trash-select-all" type="button">Select matches</button>
+            <button id="trash-clear" type="button">Clear selection</button>
+            <button id="trash-restore" type="button" disabled>Restore selected</button>
+            <button id="trash-delete" type="button" disabled>Delete permanently</button>
+            <button id="trash-empty" type="button">Empty Trash</button>
+          </div>
+          <div id="trash-grid" class="grid"></div>
+          <button type="button" id="trash-more" hidden>Show more</button>
+        </div>
+      </details>
+      </section>
     </main>
+    <dialog id="media-preview" aria-labelledby="preview-heading">
+      <div class="page-title"><h2 id="preview-heading"></h2><button id="preview-close" aria-label="Close preview"><span data-symbol="x"></span></button></div>
+      <div id="preview-art"></div>
+      <p id="preview-meta" class="muted"></p>
+      <div id="preview-stats"></div>
+      <button id="preview-cast" class="frame-primary"><span data-symbol="monitor"></span>Play on TV</button>
+      <div class="preview-actions">
+        <button id="preview-open">Open original</button>
+        <button id="preview-select"><span data-symbol="square-check"></span>Select</button>
+      </div>
+    </dialog>
+    <dialog id="selection-review" aria-labelledby="selection-heading">
+      <h2 id="selection-heading">Move to Trash?</h2>
+      <p id="selection-summary"></p>
+      <div id="selection-art"></div>
+      <p id="selection-warning" class="muted"></p>
+      <form method="dialog"><button value="cancel" autofocus>Cancel</button><button id="selection-confirm" value="confirm">Move to Trash</button></form>
+    </dialog>
+    <dialog id="date-review" aria-labelledby="review-heading" aria-describedby="review-scope review-warning">
+      <h2 id="review-heading"></h2>
+      <p id="review-scope"></p>
+      <p id="review-count"></p>
+      <ul id="review-names"></ul>
+      <p id="review-warning"></p>
+      <div class="date-actions">
+        <button type="button" id="review-cancel" autofocus>Cancel</button>
+        <button type="button" id="review-confirm"></button>
+      </div>
+    </dialog>
+    <!-- Non-blocking feedback. aria-live so screen readers announce it without stealing
+         focus; confirmations render buttons inside and are focus-managed by main.ts. -->
+    <div id="toasts" aria-live="polite" aria-atomic="false"></div>
     <script type="module" src="/src/main.ts"></script>
+    <nav id="frame-tabs" aria-label="Admin navigation" hidden>
+      <button data-page="library" type="button"><span data-symbol="grid"></span>Library</button>
+      <button data-page="people" type="button"><span data-symbol="users"></span>People</button>
+      <button data-page="remote" type="button"><span data-symbol="monitor"></span>Remote</button>
+      <button data-page="more" type="button"><span data-symbol="ellipsis"></span>More</button>
+    </nav>
   </body>
 </html>

@@ -1,7 +1,7 @@
 import type { FaceMetadata } from '@4kframe/shared';
 import { faceMatchEnabled } from '../env.js';
 
-export type FaceDetectionSource = 'image' | 'video-poster';
+export type FaceDetectionSource = 'image' | 'video-poster' | 'video-frame';
 
 export interface FaceDetectionInput {
   buffer: Buffer;
@@ -10,15 +10,14 @@ export interface FaceDetectionInput {
 
 export type FaceDetector = (input: FaceDetectionInput) => Promise<FaceMetadata[]> | FaceMetadata[];
 
-let detector: FaceDetector = () => [];
+let detector: FaceDetector | undefined;
+export function detectorReady(): boolean { return detector !== undefined; }
 
 /**
  * Register the local Smart Face Match detector.
  *
- * The default detector is intentionally a no-op so enabling the feature never uploads
- * images or biometric data to an external service. Integrations can install a local
- * detector (for example, an on-device model) at startup and return only app-owned
- * bounding boxes / embeddings.
+ * Registration only happens after the local models load. An unavailable detector
+ * must not be reported as a successful scan with zero faces.
  */
 export function setFaceDetector(next: FaceDetector): void {
   detector = next;
@@ -26,7 +25,7 @@ export function setFaceDetector(next: FaceDetector): void {
 
 /** Test-only helper that restores the privacy-preserving no-op detector. */
 export function resetFaceDetectorForTests(): void {
-  detector = () => [];
+  detector = undefined;
 }
 
 export async function detectFacesInImageBuffer(buffer: Buffer): Promise<FaceMetadata[] | undefined> {
@@ -37,8 +36,13 @@ export async function detectFacesInGeneratedVideoPosterImage(buffer: Buffer): Pr
   return detectFaces({ buffer, source: 'video-poster' });
 }
 
+export async function detectFacesInVideoFrame(buffer: Buffer): Promise<FaceMetadata[] | undefined> {
+  return detectFaces({ buffer, source: 'video-frame' });
+}
+
 async function detectFaces(input: FaceDetectionInput): Promise<FaceMetadata[] | undefined> {
   if (!faceMatchEnabled()) return undefined;
+  if (!detector) throw new Error('Face detector unavailable');
   const faces = await detector(input);
   const sanitized = sanitizeFaces(faces);
   return sanitized.length ? sanitized : undefined;
@@ -53,13 +57,15 @@ function sanitizeFaces(faces: FaceMetadata[]): FaceMetadata[] {
       const height = finite(face.box?.height);
       if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
       if (width <= 0 || height <= 0) return undefined;
-      const embedding = Array.isArray(face.embedding)
-        ? face.embedding.filter((value) => Number.isFinite(value))
+      const embedding = Array.isArray(face.embedding) && face.embedding.every(Number.isFinite)
+        ? face.embedding
         : undefined;
       return {
         box: { x, y, width, height },
         ...(embedding?.length ? { embedding } : {}),
         ...(face.label ? { label: String(face.label) } : {}),
+        ...(Number.isFinite(face.timestampSec) ? { timestampSec: Number(face.timestampSec) } : {}),
+        ...(face.trackId ? { trackId: String(face.trackId) } : {}),
       } satisfies FaceMetadata;
     })
     .filter((face): face is FaceMetadata => Boolean(face));

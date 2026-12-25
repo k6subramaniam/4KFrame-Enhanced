@@ -9,11 +9,13 @@ process.env.FRAME_DATA_DIR = await mkdtemp(path.join(tmpdir(), '4kframe-face-tes
 
 type FaceMatchModule = typeof import('./faceMatch.js');
 type ImageModule = typeof import('./images.js');
+type FocusRegionsModule = typeof import('./focusRegions.js');
 type StoreModule = typeof import('../store.js');
 type VideoModule = typeof import('./video.js');
 
-const [faceMatch, images, store, video] = await Promise.all([
+const [faceMatch, focusRegions, images, store, video] = await Promise.all([
   import('./faceMatch.js') as Promise<FaceMatchModule>,
+  import('./focusRegions.js') as Promise<FocusRegionsModule>,
   import('./images.js') as Promise<ImageModule>,
   import('../store.js') as Promise<StoreModule>,
   import('./video.js') as Promise<VideoModule>,
@@ -43,7 +45,7 @@ test('face metadata is omitted when FRAME_ENABLE_FACE_MATCH is unset', async (t)
   assert.equal(item.faces, undefined);
 });
 
-test('face metadata is persisted when Smart Face Match is enabled', async (t) => {
+test('ingest defers face detection and never persists raw embeddings', async (t) => {
   process.env.FRAME_ENABLE_FACE_MATCH = '1';
   faceMatch.setFaceDetector(() => [face]);
   t.after(() => {
@@ -55,11 +57,53 @@ test('face metadata is persisted when Smart Face Match is enabled', async (t) =>
   await store.addItem(item);
   const persisted = JSON.parse(await readFile(process.env.FRAME_DATA_DIR + '/frame.json', 'utf8')) as { items: Array<{ id: string; faces?: FaceMetadata[] }> };
 
-  assert.deepEqual(item.faces, [face]);
-  assert.deepEqual(persisted.items.find((persistedItem) => persistedItem.id === item.id)?.faces, [face]);
+  assert.equal(item.faces, undefined);
+  assert.equal(persisted.items.find(row => row.id === item.id)?.faces, undefined);
+  assert.deepEqual(await faceMatch.detectFacesInImageBuffer(await tinyJpeg()), [face]);
 });
 
-test('video face detection uses the generated poster frame instead of scanning the whole file', async (t) => {
+
+test('generic local focus-region detectors populate image metadata when enabled', async (t) => {
+  process.env.FRAME_ENABLE_FOCUS_REGIONS = '1';
+  const detectorInputs: Array<{ source: string; buffer: Buffer }> = [];
+  focusRegions.setFocusRegionDetectorsForTests([
+    ({ source, buffer }) => {
+      detectorInputs.push({ source, buffer });
+      return [
+        { source: 'object', confidence: 0.87, label: 'pet', box: { x: 1, y: 2, width: 3, height: 4 } },
+        { source: 'saliency', confidence: Number.NaN, box: { x: 0, y: 0, width: 0, height: 2 } },
+      ];
+    },
+  ]);
+  t.after(() => {
+    delete process.env.FRAME_ENABLE_FOCUS_REGIONS;
+    focusRegions.resetFocusRegionDetectorsForTests();
+  });
+
+  const bytes = await tinyJpeg();
+  const { item } = await images.ingestImage(bytes);
+
+  assert.equal(detectorInputs.length, 1);
+  assert.equal(detectorInputs[0].source, 'image');
+  assert.deepEqual(item.focusRegions, [
+    { source: 'object', confidence: 0.87, label: 'pet', box: { x: 1, y: 2, width: 3, height: 4 } },
+  ]);
+});
+
+test('face detections are mirrored into generic focus regions when Smart Face Match is enabled', async (t) => {
+  process.env.FRAME_ENABLE_FACE_MATCH = '1';
+  faceMatch.setFaceDetector(() => [face]);
+  t.after(() => {
+    delete process.env.FRAME_ENABLE_FACE_MATCH;
+    faceMatch.resetFaceDetectorForTests();
+  });
+
+  const bytes = await tinyJpeg();
+  const regions = await focusRegions.detectFocusRegionsInImageBuffer(bytes, await faceMatch.detectFacesInImageBuffer(bytes));
+  assert.deepEqual(regions, [{ box: face.box, confidence: 1, source: 'face', label: face.label }]);
+});
+
+test('video ingest defers inference and the poster detector sees only poster bytes', async (t) => {
   process.env.FRAME_ENABLE_FACE_MATCH = '1';
   const posterBytes = Buffer.from('poster-frame-bytes');
   const videoBytes = Buffer.from('source-video-bytes');
@@ -94,10 +138,16 @@ test('video face detection uses the generated poster frame instead of scanning t
   });
 
   const { item } = await video.ingestVideo(videoBytes, 'mp4');
+  assert.equal(detectorInputs.length, 0);
+  assert.equal(item.faces, undefined);
+  assert.ok(item.poster);
+  const detections = await faceMatch.detectFacesInGeneratedVideoPosterImage(
+    await readFile(path.join(process.env.FRAME_DATA_DIR!, 'photos', item.poster))
+  );
 
   assert.equal(detectorInputs.length, 1);
   assert.equal(detectorInputs[0].source, 'video-poster');
   assert.deepEqual(detectorInputs[0].buffer, posterBytes);
   assert.notDeepEqual(detectorInputs[0].buffer, videoBytes);
-  assert.deepEqual(item.faces, [face]);
+  assert.deepEqual(detections, [face]);
 });

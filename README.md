@@ -64,11 +64,31 @@ show a one-time "not trusted" warning. To use your own (trusted) certificate, se
 HTTPS is required for PWA install and to serve the display as a publicly reachable Cast
 receiver.
 
-### Admin password
-Set **`FRAME_ADMIN_PASSWORD`** to lock the admin: the admin UI and all management/control
-APIs then require that password (one login per browser, 30-day cookie), while the **display
-and TVs need no login**. Strongly recommended for any **public/cloud** deployment — without it
-the admin and your library are open to anyone with the URL. On a private LAN it's optional.
+### Admin authentication
+Locking the admin protects the admin UI, all management/control APIs and the **display
+WebSocket (`/ws`)** (one login per browser, 30-day cookie). Chromecast, kiosk, and
+TV-browser display clients must be opened after authenticating in that browser/session so
+the cookie is available to `/ws`; otherwise the server closes the socket before sending
+slideshow state or accepting remote controls. For a documented private LAN deployment where
+unauthenticated TV access is acceptable, leave auth unconfigured; in that mode `/ws` remains
+open to LAN display clients and their TV remote controls. Locking is strongly recommended
+for any **public/cloud** deployment — without it the admin and your library are open to
+anyone with the URL. Two methods, usable together:
+
+- **Google sign-in (recommended):** set **`FRAME_ADMIN_EMAILS`** to a comma-separated list
+  of allowed Google accounts (e.g. `FRAME_ADMIN_EMAILS=you@gmail.com`). Reuses the same
+  `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` as the Google Photos integration — just add
+  `<frame-url>/api/auth/google/callback` as a second **Authorized redirect URI** on that
+  OAuth client (e.g. `https://4k.up.railway.app/api/auth/google/callback`). The admin login
+  screen then shows **"Sign in with Google"**; only allowlisted, verified emails get in.
+- **Password fallback:** set **`FRAME_ADMIN_PASSWORD`** to also (or only) allow a shared
+  password. Keeping it set alongside Google sign-in means a misconfigured OAuth client
+  can't lock you out; unset it to make Google sign-in the only way in.
+
+Optional: `FRAME_AUTH_SECRET` pins the cookie-signing secret (otherwise it's derived from
+the password, or auto-generated and persisted in the data volume), and
+`FRAME_ADMIN_GOOGLE_REDIRECT_URI` overrides the sign-in callback URL if the frame runs
+behind a proxy that rewrites `Host`.
 
 ### Runtime dependencies
 - **ffmpeg** (in the Docker image) — video posters & transcoding. Videos that aren't already
@@ -80,6 +100,41 @@ the admin and your library are open to anyone with the URL. On a private LAN it'
   HTTPS is skipped and HTTP still serves.
 - **sharp** (optional npm dependency) — image variant generation. Without it, originals
   are served as-is.
+
+### Duplicate names
+
+**Duplicate names** groups files whose names match apart from copy markers such as
+`(1)`, `[2]`, ` copy`, ` - Copy (3)`, `Copy of …` and `~2`. A trailing `-1` or `_2` counts
+only when the plain name is also in the library, so numbered shots such as `trip_1` and
+`trip_2` are not grouped. Photos and videos are compared separately. Each group marks the
+file to keep: the unmarked name, then the largest, then the oldest. **Select extra copies**
+selects the rest (by default only copies the same size as the kept file), and **Move to
+Trash** asks for confirmation. A group can never lose its last file, and Trash keeps the
+copies restorable for the retention period.
+
+### File size and auto face match
+
+In **Media library → File size**, drag the two handles of the size slider, or type a
+minimum, a maximum or both. The slider is logarithmic, so small photos and large videos
+both get room, and its right end follows the largest file in the library. Dragging fills
+in the fields, and typing moves the handles. Each field
+accepts decimals and has its own KB, MB or GB selector. Custom limits include both
+endpoints. **Any size** clears both limits. Size totals use the recorded upload
+size or, for older items, the size of the stored file when available.
+
+Under **People & face matches**, select a suggested group to see its photos and
+videos. The **Similar faces** filter includes groups in two or more separate files.
+Repeated frames in one video count once. Review suggestions before taking action.
+The system never assigns a person's name automatically, and sampled video frames
+can miss brief appearances.
+
+Matching is opt-in. Set `FRAME_ENABLE_FACE_MATCH=1` for local face detection, then
+`FRAME_AUTO_FACE_MATCH=new` for comparison of new uploads and imports. Choose
+**Scan existing media** to include older files, or configure `FRAME_AUTO_FACE_MATCH=all`.
+Pause and resume from the same panel, which also estimates the time left. Several files
+are scanned at once (`FRAME_FACE_WORKERS`, default 3), and a redeploy resumes the scan
+where it stopped. See [deployment notes](DEPLOY.md#smart-face-match-privacy-optional)
+for model, privacy and storage details.
 
 ## Google Photos
 
@@ -134,11 +189,17 @@ pick items in Google's UI, and they're imported onto the frame.
   LAN via `POST /api/cast/:id`.
 
 ### TV remote / keyboard control
-When the display is open in a TV browser, the remote drives it directly:
-**→ / ↓ / Next = next**, **← / ↑ / Prev = previous**, **OK / Play-Pause = pause/resume**
-(pausing stops auto-advance and pauses the current video). **`+` / `-` zoom**, and once
-zoomed in the **arrows pan** the image (zoom back to 1× to navigate again); **`0` resets**.
-Pause state is shared, so all displays and any Cast sender stay in sync.
+When the display is open in an authenticated TV browser (or in private LAN mode with
+`FRAME_ADMIN_PASSWORD` unset), press **→** for the next item or **←** for the previous
+item at 1× zoom. The on-screen **Next** and **Previous** buttons always change items,
+even during a video or while zoomed in. Use **−10s**, **+10s** or the timeline to
+move within the current video. On Chromecast, the horizontal D-pad buttons still
+change items when the browser reports them as rewind and fast-forward.
+
+**↑ / ↓** or **`+` / `-`** adjust zoom. While zoomed in, **← / →** pan the picture.
+Zoom back to 1× to navigate again, or press **`0`** to reset the view.
+**OK / Play-Pause** toggles playback at 1×. Skipping while paused keeps the new
+item paused. Pause state is shared across displays and Cast senders.
 
 ### Aspect ratios & framing
 Every display composes each frame to **its own real screen**, so the same library casts
@@ -165,7 +226,8 @@ of different shapes can run at once, each framed correctly. In **Admin → Scali
 `/api/thumbs` · `/api/cast/:id` · `/api/delete/:id` · `/api/photo/:id` ·
 `/api/preview/:id` · `/photos/:filename`
 New: `/api/upload` (and chunked `/api/upload/chunk` + `/api/upload/finish`), `/api/video/:id`,
-`/api/google/*`, `/api/qr`, `/api/logs`, WS `/ws`.
+`/api/google/*`, `/api/qr`, `/api/logs`, WS `/ws` (requires the `frame_auth` cookie when
+`FRAME_ADMIN_PASSWORD` is set; leave that variable unset only for private LAN display mode).
 
 > Large files are uploaded in 4 MB chunks and reassembled server-side, so big videos upload
 > even through proxies/CDNs that cap request body size (e.g. GitHub Codespaces' `413`). The
@@ -182,3 +244,10 @@ personal/non-commercial use, mirroring the original.
 ## License
 
 MIT
+# Ordered playback queues
+
+Bulk “Play selected in sequence” creates a transient ordered queue. The frame stops on
+the final selected item rather than wrapping. Previous/next are bounded by the queue,
+and pause/hold apply normally. Starting normal library playback or casting an unrelated
+item clears the queue. `MediaItem.enabled` is the persisted **Favorite** flag; Favorites
+are the items eligible for automatic playback.

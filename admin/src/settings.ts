@@ -3,23 +3,36 @@
  * the original frame controls and adding the enhanced options.
  */
 
-import { EFFECT_PRESETS, FRAME_ASPECTS, MOTION_MODES, PHOTO_PERIOD_PRESETS, TRANSITIONS, type ApiDataPayload } from '@4kframe/shared';
+import {
+  GOOGLE_PHOTOS_RETENTION_PRESETS,
+  SHARED_SETTINGS_PANELS,
+  settingsPanel,
+  wireSharedSettings,
+  type ApiDataPayload,
+  type MediaItem,
+  type SettingsPatch,
+  type SettingsUiAdapter,
+  type VideoUpscaleTarget,
+} from '@4kframe/shared';
 import {
   updateData,
   googleStatus,
   createPickerSession,
   pollPickerSession,
   importPickerSession,
+  setGooglePhotosRetentionDays,
+  fetchItems,
+  upscaleVideo,
 } from './api.js';
-
-const PERIOD_LABELS: Record<number, string> = {
-  0: 'Paused', 5: '5s', 10: '10s', 15: '15s', 20: '20s', 40: '40s', 60: '60s',
-  300: '5 min', 600: '10 min', 1200: '20 min',
-};
+import { activeCropPreviewSectionHtml, wireCropPreview, syncCropPreviewConfig } from './cropPreview.js';
+import type { RemoteFramingState } from './remoteControls.js';
+import { toast } from './toast.js';
 
 const SETTINGS_PANEL_STATE_KEY = '4kframe.settings.panels';
 const MOBILE_PANEL_QUERY = '(max-width: 700px)';
-const MOBILE_DEFAULT_COLLAPSED = new Set(['qr-code', 'storage', 'google-photos']);
+// On a phone every open panel is another screen of scrolling, so only the framing panels
+// start open there. A panel the user has opened or closed keeps their choice.
+const MOBILE_DEFAULT_OPEN = new Set(['scaling', 'zoom-pan']);
 
 type PanelState = Record<string, boolean>;
 
@@ -43,124 +56,255 @@ function savePanelState(state: PanelState): void {
 function isPanelOpen(id: string, state: PanelState): boolean {
   if (typeof state[id] === 'boolean') return state[id];
   const mobile = window.matchMedia?.(MOBILE_PANEL_QUERY).matches ?? false;
-  return !(mobile && MOBILE_DEFAULT_COLLAPSED.has(id));
+  return !mobile || MOBILE_DEFAULT_OPEN.has(id);
 }
 
-function panel(id: string, title: string, content: string, open: boolean): string {
-  const bodyId = `settings-panel-${id}`;
+function retentionLabel(days: number): string {
+  if (days === 0) return 'Keep forever';
+  if (days === 365) return '1 year';
+  return `${days} days`;
+}
+
+
+const VIDEO_SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
+
+function clampVideoSpeed(value: number): number {
+  return Math.min(3, Math.max(0.25, Number.isFinite(value) ? value : 1));
+}
+
+function videoSpeedPanel(data: ApiDataPayload): string {
+  const rate = clampVideoSpeed(Number(data.videoPlaybackRate ?? 1));
   return `
-    <section class="panel" data-panel-id="${id}" data-collapsed="${open ? 'false' : 'true'}">
-      <h2 class="panel-heading">
-        <button class="panel-toggle" type="button" aria-expanded="${open}" aria-controls="${bodyId}">
-          <span>${title}</span>
-          <span class="panel-chevron" aria-hidden="true">⌄</span>
-        </button>
-      </h2>
-      <div class="panel-body" id="${bodyId}"${open ? '' : ' inert aria-hidden="true"'}>
-        <div class="panel-body-inner">${content}</div>
-      </div>
-    </section>`;
+    <div style="text-align:center;font-size:2.2rem;font-weight:700;margin:.2rem 0 1rem" data-video-speed-value>${rate.toFixed(2)}×</div>
+    <div class="row" style="display:grid;grid-template-columns:52px minmax(0,1fr) 52px;gap:.75rem;align-items:center">
+      <button id="video-speed-minus" type="button" aria-label="Decrease video speed" style="font-size:1.7rem">−</button>
+      <input id="video-speed-range" type="range" min="25" max="300" step="25" value="${Math.round(rate * 100)}"
+        aria-label="Video playback speed" style="width:100%" />
+      <button id="video-speed-plus" type="button" aria-label="Increase video speed" style="font-size:1.7rem">＋</button>
+    </div>
+    <div class="row seg" style="margin-top:1rem" data-video-speed-presets>
+      ${VIDEO_SPEED_PRESETS.map((value) =>
+        `<button type="button" data-video-speed="${value}" class="${Math.abs(value - rate) < .001 ? 'active' : ''}">${value === 1 ? '1× Normal' : `${value}×`}</button>`
+      ).join('')}
+    </div>
+    <div class="muted" style="margin-top:.55rem">0.25×–0.75× creates slow motion. The selected speed applies immediately to videos on the frame and to the phone/browser audio preview.</div>`;
 }
 
-function seg(name: string, options: { label: string; value: string; active: boolean }[]): string {
-  return `<div class="row seg" data-group="${name}">${options
-    .map((o) => `<button data-value="${o.value}" class="${o.active ? 'active' : ''}">${o.label}</button>`)
-    .join('')}</div>`;
+function upscaleSourceDimensions(item: MediaItem): { width: number; height: number } {
+  return {
+    width: item.upscaleSourceWidth ?? item.width,
+    height: item.upscaleSourceHeight ?? item.height,
+  };
 }
 
-export async function renderSettings(root: HTMLElement, data: ApiDataPayload): Promise<void> {
-  const period = Math.round(Number(data.photoPeriod ?? 15));
-  const transPeriod = Number(data.transitionPeriod ?? 0.75);
-  const fill = (data.frameFill ?? 'true') === 'true';
-  const fillMode = data.fillMode ?? (fill ? 'cover' : 'contain');
-  const frameAspect = data.frameAspect ?? 'auto';
-  const zoom = Number(data.zoom ?? 1);
-  const panX = Number(data.panX ?? 0);
-  const panY = Number(data.panY ?? 0);
-  const motion = data.motion ?? 'off';
-  const smartFraming = (data.smartFraming ?? 'false') === 'true';
-  const qr = (data.showQr ?? 'true') === 'true';
-  const aspectLabels: Record<string, string> = { auto: 'Auto', '16:9': '16:9', '9:16': '9:16 ↕', '4:3': '4:3', '3:4': '3:4 ↕', '1:1': '1:1', '21:9': '21:9' };
-  const motionLabels: Record<string, string> = { off: 'Off', zoom: 'Zoom', pan: 'Pan', zoompan: 'Zoom + Pan' };
-  const transition = data.transition ?? 'fade.glsl';
+function canUpscaleTo(item: MediaItem, target: VideoUpscaleTarget): boolean {
+  const source = upscaleSourceDimensions(item);
+  const landscape = source.width >= source.height;
+  const box = target === '4k'
+    ? (landscape ? { width: 3840, height: 2160 } : { width: 2160, height: 3840 })
+    : (landscape ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 });
+  return Math.min(box.width / Math.max(1, source.width), box.height / Math.max(1, source.height)) > 1.001;
+}
+
+function videoQualityPanel(item: MediaItem): string {
+  const source = upscaleSourceDimensions(item);
+  const busy = Boolean(item.transcoding || item.upscaling);
+  const button = (target: VideoUpscaleTarget, label: string) => {
+    const available = canUpscaleTo(item, target);
+    const current = item.upscaleTarget === target;
+    const disabled = busy || !available || current;
+    const text = current ? `${label} ✓` : available ? `Upscale to ${label}` : `Already ≥ ${label}`;
+    return `<button type="button" data-upscale-target="${target}"${disabled ? ' disabled' : ''}>${text}</button>`;
+  };
+  return `
+    <div><strong>Current:</strong> ${item.width}×${item.height}</div>
+    <div class="muted" style="margin:.25rem 0 .85rem">Source: ${source.width}×${source.height}${item.upscaleTarget ? ` · Enhanced ${item.upscaleTarget.toUpperCase()}` : ''}</div>
+    <div class="row">${button('1080p', '1080p')}${button('4k', '4K')}</div>
+    <div class="muted" data-upscale-status style="margin-top:.6rem">${item.upscaling ? '✨ Upscaling in the background…' : item.transcoding ? 'Finish video processing before upscaling.' : 'High-quality Lanczos scaling with light sharpening. It increases output resolution, but cannot recreate detail that was never present in the source.'}</div>`;
+}
+
+function wireVideoSpeed(
+  root: HTMLElement,
+  data: ApiDataPayload,
+  updateConfig: (patch: SettingsPatch) => Promise<void>,
+): void {
+  const range = root.querySelector<HTMLInputElement>('#video-speed-range');
+  const valueLabel = root.querySelector<HTMLElement>('[data-video-speed-value]');
+  const minus = root.querySelector<HTMLButtonElement>('#video-speed-minus');
+  const plus = root.querySelector<HTMLButtonElement>('#video-speed-plus');
+  const presetButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-video-speed]')];
+  if (!range || !valueLabel) return;
+
+  let current = clampVideoSpeed(Number(data.videoPlaybackRate ?? 1));
+  const render = (value: number): void => {
+    current = clampVideoSpeed(value);
+    range.value = String(Math.round(current * 100));
+    valueLabel.textContent = `${current.toFixed(2)}×`;
+    presetButtons.forEach((button) => {
+      button.classList.toggle('active', Math.abs(Number(button.dataset.videoSpeed) - current) < .001);
+    });
+  };
+  const commit = async (value: number): Promise<void> => {
+    render(value);
+    try { navigator.vibrate?.(10); } catch { /* enhancement only */ }
+    await updateConfig({ videoPlaybackRate: current });
+  };
+
+  range.addEventListener('input', () => render(Number(range.value) / 100));
+  range.addEventListener('change', () => void commit(Number(range.value) / 100));
+  minus?.addEventListener('click', () => void commit(current - 0.25));
+  plus?.addEventListener('click', () => void commit(current + 0.25));
+  presetButtons.forEach((button) => button.addEventListener('click', () => {
+    void commit(Number(button.dataset.videoSpeed));
+  }));
+}
+
+function wireVideoQuality(root: HTMLElement, item?: MediaItem): void {
+  if (!item || item.kind !== 'video') return;
+  const status = root.querySelector<HTMLElement>('[data-upscale-status]');
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-upscale-target]')];
+  buttons.forEach((button) => {
+    button.addEventListener('click', async () => {
+      const target = button.dataset.upscaleTarget as VideoUpscaleTarget | undefined;
+      if (!target || (target !== '1080p' && target !== '4k')) return;
+      buttons.forEach((candidate) => { candidate.disabled = true; });
+      if (status) status.textContent = `✨ Upscaling to ${target === '4k' ? '4K' : '1080p'} in the background…`;
+      try {
+        await upscaleVideo(item.id, target);
+        item.upscaling = true;
+        toast(`Video upscale to ${target === '4k' ? '4K' : '1080p'} started.`);
+        void waitForUpscale(item.id, target, status);
+      } catch (error) {
+        buttons.forEach((candidate) => { candidate.disabled = false; });
+        if (status) status.textContent = (error as Error).message;
+        toast(`Could not upscale video: ${(error as Error).message}`, { error: true });
+      }
+    });
+  });
+}
+
+async function waitForUpscale(
+  id: string,
+  target: VideoUpscaleTarget,
+  status?: HTMLElement | null,
+): Promise<void> {
+  for (let attempt = 0; attempt < 180; attempt += 1) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 4000));
+    const item = (await fetchItems().catch(() => [])).find((candidate) => candidate.id === id);
+    if (!item) return;
+    if (item.upscaling) continue;
+    if (status?.isConnected) {
+      status.textContent = item.upscaleTarget === target
+        ? `✓ Upscale complete: ${item.width}×${item.height}`
+        : 'Upscale stopped before completion.';
+    }
+    if (item.upscaleTarget === target) toast(`Video upscale complete: ${item.width}×${item.height}.`);
+    return;
+  }
+  if (status?.isConnected) status.textContent = 'Upscale is still running in the background.';
+}
+
+/** Retention selector for the Google Photos panel (how long imported copies are kept). */
+function retentionField(data: ApiDataPayload): string {
+  const current = Number(data.googlePhotosRetentionDays ?? 30);
+  const options = GOOGLE_PHOTOS_RETENTION_PRESETS
+    .map((days) => `<option value="${days}"${days === current ? ' selected' : ''}>${retentionLabel(days)}</option>`)
+    .join('');
+  return `<h3 class="panel-subheading">Keep imported photos for</h3>
+    <label class="field">Retention
+      <select id="gp-retention">${options}</select>
+    </label>
+    <div class="muted" style="margin-top:.4rem">Imported photos and videos are copied onto this
+      frame, then deleted automatically after this long. Google only allows the frame to download
+      a picked item once, so expired items must be picked again to come back.</div>`;
+}
+
+/** Wire the retention selector. Separate from wireSharedSettings — this field is admin-only. */
+function wireRetention(root: HTMLElement, data: ApiDataPayload): void {
+  const select = root.querySelector<HTMLSelectElement>('#gp-retention');
+  select?.addEventListener('change', () => {
+    const days = Number(select.value);
+    const previous = data.googlePhotosRetentionDays;
+    data.googlePhotosRetentionDays = String(days); // keep local copy in sync, as updateConfig does
+    setGooglePhotosRetentionDays(days).catch((err: Error) => {
+      // Revert rather than leaving a rejected setting looking applied.
+      data.googlePhotosRetentionDays = previous;
+      if (previous !== undefined) select.value = previous;
+      toast(`Could not change retention: ${err.message}`, { error: true });
+    });
+  });
+}
+
+export async function renderSettings(root: HTMLElement, data: ApiDataPayload, currentItem?: MediaItem): Promise<(state: RemoteFramingState) => void> {
   const usedMB = Math.round(Number(data.storageUsed ?? 0) / 1e6);
   const freeMB = Math.round(Number(data.storageFree ?? 0) / 1e6);
   const total = usedMB + freeMB;
   const pct = total ? Math.round((usedMB / total) * 100) : 0;
   const gp = await googleStatus().catch(() => ({ configured: false, connected: false }));
-
-  const effectValue = (() => {
-    const entry = Object.entries(EFFECT_PRESETS).find(([, v]) => v === transPeriod);
-    return entry?.[0] ?? 'custom';
-  })();
-
   const panelState = loadPanelState();
+  const isOpen = (id: string) => isPanelOpen(id, panelState);
+  let syncCropPreview: (patch: SettingsPatch) => void = () => {};
+  const updateConfig = async (patch: SettingsPatch): Promise<void> => {
+    Object.assign(data, patch);
+    syncCropPreview(patch);
+    const serialized = Object.fromEntries(
+      Object.entries(patch).map(([key, value]) => [key, String(value)]),
+    );
+    await updateData(serialized);
+  };
+  const adapter: SettingsUiAdapter = {
+    getConfig: () => data,
+    updateConfig,
+    capabilities: {
+      showAdminOnlyControls: true,
+      showGooglePhotos: true,
+      showStorage: true,
+    },
+  };
+
+  const sharedById = new Map(SHARED_SETTINGS_PANELS.map((sharedPanel) => [sharedPanel.id, sharedPanel]));
+  const renderSharedPanel = (id: string): string => {
+    const sharedPanel = sharedById.get(id);
+    if (!sharedPanel) return '';
+    return settingsPanel(sharedPanel.id, sharedPanel.title, sharedPanel.render(data), isOpen(sharedPanel.id));
+  };
+  const zoomPan = sharedById.get('zoom-pan');
+  const motion = sharedById.get('motion');
+  const smartFraming = sharedById.get('smart-framing');
+
+  // refresh() re-renders this whole panel on every favourite/rotate/upload, which would
+  // otherwise dump the user back to the top and drop keyboard focus mid-interaction.
+  const restore = captureFocusAndScroll(root);
 
   root.innerHTML = [
-    panel(
-      'photo-period',
-      'Photo Period',
-      `${seg('photoPeriod', PHOTO_PERIOD_PRESETS.map((p) => ({ label: PERIOD_LABELS[p] ?? `${p}s`, value: String(p), active: p === period })))}`,
-      isPanelOpen('photo-period', panelState),
-    ),
-    panel(
-      'effects',
-      'Effects',
-      `${seg('effect', Object.entries(EFFECT_PRESETS).map(([k, v]) => ({ label: k[0].toUpperCase() + k.slice(1), value: String(v), active: k === effectValue })))}
-      <h3 class="panel-subheading">Transition</h3>
-      ${seg('transition', TRANSITIONS.map((t) => ({ label: t.replace('.glsl', ''), value: t, active: t === transition })))}`,
-      isPanelOpen('effects', panelState),
-    ),
-    panel(
-      'scaling',
-      'Scaling',
-      `${seg('fillMode', [
-        { label: 'Cover', value: 'cover', active: fillMode === 'cover' },
-        { label: 'Contain', value: 'contain', active: fillMode === 'contain' },
-        { label: 'Blur Fill', value: 'blur', active: fillMode === 'blur' },
-        { label: 'Stretch', value: 'stretch', active: fillMode === 'stretch' },
-      ])}
-      <div class="muted" style="margin-top:.4rem">Cover crops · Contain letterboxes · Blur fills bars · Stretch distorts to fill.</div>
-      <h3 class="panel-subheading">Aspect Ratio</h3>
-      ${seg('frameAspect', FRAME_ASPECTS.map((a) => ({ label: aspectLabels[a] ?? a, value: a, active: a === frameAspect })))}
-      <div class="muted" style="margin-top:.4rem">Auto matches each screen (TV, ultrawide, square, portrait). Others force that shape, centered.</div>`,
-      isPanelOpen('scaling', panelState),
-    ),
-    panel(
+    activeCropPreviewSectionHtml(currentItem, data),
+    renderSharedPanel('scaling'),
+    zoomPan ? settingsPanel(
       'zoom-pan',
-      'Zoom &amp; Pan',
-      `<label class="field">Zoom <span class="muted" id="zoom-val">${Math.round(zoom * 100)}%</span>
-        <input type="range" id="zoom" min="100" max="300" step="5" value="${Math.round(zoom * 100)}" /></label>
-      <label class="field">Pan X <input type="range" id="panX" min="-100" max="100" step="5" value="${Math.round(panX * 100)}" /></label>
-      <label class="field">Pan Y <input type="range" id="panY" min="-100" max="100" step="5" value="${Math.round(panY * 100)}" /></label>
-      <div class="muted">Pan only has an effect when zoomed in (or content overflows the frame).</div>
-      <h3 class="panel-subheading">Motion (Ken Burns)</h3>
-      ${seg('motion', MOTION_MODES.map((m) => ({ label: motionLabels[m] ?? m, value: m, active: m === motion })))}
-      <div class="muted" style="margin-top:.4rem">Slowly zooms/pans each photo while it's shown.</div>
-      <h3 class="panel-subheading">Smart face framing</h3>
-      ${seg('smartFraming', [
-        { label: 'On', value: 'true', active: smartFraming },
-        { label: 'Off', value: 'false', active: !smartFraming },
-      ])}
-      <div class="muted" style="margin-top:.4rem">When available, face metadata keeps people near the center of cropped photos and video posters. Manual zoom or pan overrides it.</div>`,
-      isPanelOpen('zoom-pan', panelState),
-    ),
-    panel(
-      'qr-code',
-      'QR Code',
-      `${seg('showQr', [
-        { label: 'On', value: 'true', active: qr },
-        { label: 'Off', value: 'false', active: !qr },
-      ])}`,
-      isPanelOpen('qr-code', panelState),
-    ),
-    panel(
+      zoomPan.title,
+      `<h3 class="panel-subheading">Manual crop controls</h3>
+      ${zoomPan.render(data)}
+      ${motion ? `<h3 class="panel-subheading">Motion (Ken Burns)</h3>${motion.render(data)}` : ''}
+      ${smartFraming ? `<h3 class="panel-subheading">Smart face framing</h3>${smartFraming.render(data)}` : ''}`,
+      isOpen('zoom-pan'),
+    ) : '',
+    renderSharedPanel('photo-period'),
+    renderSharedPanel('playback-media'),
+    renderSharedPanel('video-audio'),
+    settingsPanel('video-speed', 'Video Speed', videoSpeedPanel(data), isOpen('video-speed')),
+    currentItem?.kind === 'video'
+      ? settingsPanel('video-quality', 'Video Quality', videoQualityPanel(currentItem), isOpen('video-quality'))
+      : '',
+    renderSharedPanel('effects'),
+    renderSharedPanel('screen-orientation'),
+    renderSharedPanel('qr-code'),
+    settingsPanel(
       'storage',
       'Storage',
       `<div class="muted">${pct}% used · ${usedMB} MB used · ${freeMB} MB free</div>`,
-      isPanelOpen('storage', panelState),
+      isOpen('storage'),
     ),
-    panel(
+    settingsPanel(
       'google-photos',
       'Google Photos',
       `${gp.connected
@@ -170,8 +314,9 @@ export async function renderSettings(root: HTMLElement, data: ApiDataPayload): P
           + '<div class="muted" id="gpick-status"></div>'
         : gp.configured
           ? '<div class="row"><a href="/api/google/auth"><button>Connect Google Photos</button></a></div>'
-          : '<div class="muted">Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET on the server to enable Google Photos import.</div>'}`,
-      isPanelOpen('google-photos', panelState),
+          : '<div class="muted">Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET on the server to enable Google Photos import.</div>'}
+      ${gp.configured ? retentionField(data) : ''}`,
+      isOpen('google-photos'),
     ),
   ].join('');
 
@@ -191,30 +336,49 @@ export async function renderSettings(root: HTMLElement, data: ApiDataPayload): P
     });
   });
 
-  root.querySelectorAll<HTMLElement>('[data-group]').forEach((group) => {
-    const key = group.dataset.group!;
-    group.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const value = btn.dataset.value!;
-        group.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        const patch: Record<string, string> = key === 'effect' ? { transitionPeriod: value } : { [key]: value };
-        await updateData(patch);
-      });
-    });
-  });
-
-  // Zoom / pan sliders (range 0–300 / -100–100 map to the 1× / -1..1 config values).
-  const zoomEl = root.querySelector<HTMLInputElement>('#zoom');
-  const zoomVal = root.querySelector<HTMLElement>('#zoom-val');
-  zoomEl?.addEventListener('input', () => { if (zoomVal) zoomVal.textContent = `${zoomEl.value}%`; });
-  zoomEl?.addEventListener('change', () => updateData({ zoom: String(Number(zoomEl.value) / 100) }));
-  for (const id of ['panX', 'panY'] as const) {
-    const el = root.querySelector<HTMLInputElement>(`#${id}`);
-    el?.addEventListener('change', () => updateData({ [id]: String(Number(el.value) / 100) }));
-  }
-
+  wireSharedSettings(root, adapter);
+  wireVideoSpeed(root, data, updateConfig);
+  wireVideoQuality(root, currentItem);
+  syncCropPreview = wireCropPreview(root, updateConfig);
   wirePickerImport(root);
+  wireRetention(root, data);
+  restore();
+
+  // Direct remote adjustments update the existing preview and sliders without
+  // rebuilding the settings panel or restarting a preview video.
+  return (state) => {
+    for (const key of ['zoom', 'panX', 'panY'] as const) {
+      data[key] = String(state[key]);
+      const input = root.querySelector<HTMLInputElement>(`[data-range-key="${key}"]`);
+      if (input) input.value = String(Math.round(state[key] * 100));
+    }
+    const value = root.querySelector<HTMLElement>('[data-zoom-val]');
+    if (value) value.textContent = `${Math.round(state.zoom * 100)}%`;
+    syncCropPreviewConfig(root, state);
+  };
+}
+
+/**
+ * Snapshot the scroll position and which control had focus, keyed by a stable identifier
+ * that survives the innerHTML replacement. Returns a function that puts both back.
+ */
+function captureFocusAndScroll(root: HTMLElement): () => void {
+  const scroller = root.closest<HTMLElement>('#settings') ?? root;
+  const scrollTop = scroller.scrollTop;
+  const active = document.activeElement;
+  const key = active instanceof HTMLElement && root.contains(active)
+    ? active.id || active.dataset.rangeKey || active.dataset.panelId
+      || active.closest<HTMLElement>('[data-panel-id]')?.dataset.panelId
+    : undefined;
+
+  return () => {
+    scroller.scrollTop = scrollTop;
+    if (!key) return;
+    const target = root.querySelector<HTMLElement>(
+      `#${CSS.escape(key)}, [data-range-key="${key}"], [data-panel-id="${key}"] .panel-toggle`,
+    );
+    target?.focus({ preventScroll: true });
+  };
 }
 
 /**
