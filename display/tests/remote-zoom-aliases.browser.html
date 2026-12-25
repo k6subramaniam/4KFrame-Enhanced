@@ -27,6 +27,10 @@
       : mode === 'chromecast' ? 'Mozilla/5.0 (Linux; Android 14; Chromecast Build/UTTA; wv) AppleWebKit/537.36 Chrome/158.0 Mobile Safari/537.36'
       : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158.0 Safari/537.36';
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua });
+    const mediaHandlers = {};
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: {
+      setActionHandler(name, handler) { mediaHandlers[name] = handler; },
+    } });
     const sent = [];
     const checked = [];
     let socket;
@@ -50,7 +54,7 @@
     globalThis.WebSocket = FakeWebSocket;
     const assert = (value, message) => { if (!value) throw new Error(message); };
     const press = (fields, target = window) => {
-      const event = new KeyboardEvent('keydown', { key: fields.key ?? 'Unidentified', code: fields.code ?? '', bubbles: true, cancelable: true });
+      const event = new KeyboardEvent('keydown', { key: fields.key ?? 'Unidentified', code: fields.code ?? '', repeat: fields.repeat, bubbles: true, cancelable: true });
       Object.defineProperty(event, 'keyCode', { value: fields.keyCode ?? 0 });
       target.dispatchEvent(event);
       const release = new KeyboardEvent('keyup', { key: fields.key ?? 'Unidentified', code: fields.code ?? '', bubbles: true });
@@ -68,6 +72,43 @@
       await import('/src/main.ts');
       await new Promise((resolve) => setTimeout(resolve, 50));
       assert(hidden(), 'Controls must begin hidden');
+      const pad = document.getElementById('remote-pad');
+      const lit = key => !pad.hidden && pad.querySelector('.active')?.dataset.padKey === key;
+      const caption = key => pad.querySelector('[data-pad-key="' + key + '"]').textContent;
+      assert(pad.hidden, 'Wheel should start hidden');
+      if (mode === 'samsung') {
+        const focus = document.activeElement;
+        const start = sent.length;
+        press({ keyCode: 10252 });
+        mediaHandlers.pause(); // A second delivery channel for the same physical press.
+        press({ keyCode: 10252, repeat: true });
+        pad.querySelector('[data-pad-key="ok"]').click(); // Synthetic TV click.
+        assert(lit('ok') && hidden() && focus === document.activeElement, 'Play/Pause should reveal only the wheel');
+        assert(meaningful(start).length === 0 && caption('ok') === 'Pan', 'Opening the wheel interrupted zoomed playback');
+        press({ key: 'MediaPlayPause' });
+        emit({ type: 'paused', paused: true });
+        press({ keyCode: 10252 });
+        emit({ type: 'paused', paused: false });
+        press({ key: 'ArrowRight' });
+        assert(lit('right') && meaningful(start).map(m => m.type).join() === 'pause,resume,next', 'Wheel sent duplicate commands');
+        press({ key: 'Enter' });
+        assert(caption('ok') === 'Done' && caption('right') === 'Right', 'Wheel did not switch to Pan');
+        press({ keyCode: 10009 });
+        assert(pad.hidden && hidden(), 'Return should exit Pan and clear the wheel');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const beforeSession = sent.length;
+        mediaHandlers.pause();
+        assert(lit('ok') && meaningful(beforeSession).length === 0, 'Media session input should also reveal the wheel');
+        await new Promise(resolve => setTimeout(resolve, 550));
+        pad.querySelector('[data-pad-key="ok"]').click();
+        document.querySelector('[data-control="next"]').click();
+        assert(lit('ok') && hidden() && caption('ok') === 'Pan' && meaningful(beforeSession).length === 0,
+          'A delayed synthetic click should not trigger another action');
+        await new Promise(resolve => setTimeout(resolve, 3200));
+        assert(pad.hidden && hidden(), 'Wheel must time out without opening the dock');
+      } else {
+        assert(!mediaHandlers.pause, 'Samsung media session logic leaked to another device');
+      }
       const next = [{ keyCode: 176 }, { key: 'MediaTrackNext', keyCode: 0 }, { code: 'MediaTrackNext' }, { key: 'XF86AudioNext' }];
       const previous = [{ keyCode: 177 }, { key: 'MediaTrackPrevious', keyCode: 0 }, { code: 'MediaTrackPrevious' }, { key: 'XF86AudioPrev' }];
       if (mode === 'desktop') {
@@ -95,6 +136,7 @@
             && Math.abs(commands[0].patch.zoom - expected) < 0.0001,
             'Up/Down must zoom exactly once, never navigate: ' + JSON.stringify({ mode, event, commands, expected }));
           assert(key.defaultPrevented && hidden(), 'Zoom must consume the key and keep controls hidden');
+          assert(lit(expected > from || from === 3 ? 'up' : 'down'), 'Wrong direction highlighted for zoom');
           if (expected === 1) assert(commands[0].patch.panX === 0 && commands[0].patch.panY === 0, 'Minimum zoom must reset pan');
           checked.push({ event, expected });
         };
@@ -105,7 +147,7 @@
         zoomPress({ key: 'MediaTrackPrevious', keyCode: 38 }, 1.4, 1.5);
         zoomPress({ key: 'MediaTrackNext', keyCode: 40 }, 1.4, 1.3);
         press({ key: 'Enter', keyCode: 10009 });
-        assert(!hidden(), 'Return must still open the controls');
+        assert(!hidden() && pad.hidden, 'Return must replace the wheel with the full controls');
         const start = sent.length;
         press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
         assert(!hidden() && meaningful(start).length === 0, 'Menu Down must move focus instead of zooming');
