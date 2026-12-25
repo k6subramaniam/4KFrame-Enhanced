@@ -2025,11 +2025,18 @@ function wireRemote(): void {
       if (release) pressed.add(release);
       if (!e.repeat) centre.cancel();
       if (action === 'back') deliveries.flushCentre();
-      if (useCompactRemote() && inControls && e.keyCode !== 10252 &&
-          ['zoom-in', 'zoom-out', 'seek-forward', 'seek-back', 'play-pause'].includes(action)) {
-        e.preventDefault();
-        if (e.repeat || !deliveries.duplicate(action, 'key')) navigateRemoteMenu(action, e.repeat);
-        return;
+      if (useCompactRemote() && inControls && e.keyCode !== 10252 && buttonFor(action)) {
+        // Pair both ordinary D-pad keys and media aliases before focus moves
+        // or the browser activates the selected control on Enter.
+        if (!e.repeat && deliveries.duplicate(action, 'key')) {
+          e.preventDefault();
+          return;
+        }
+        if (action !== 'select') {
+          e.preventDefault();
+          navigateRemoteMenu(action, e.repeat);
+          return;
+        }
       }
     }
 

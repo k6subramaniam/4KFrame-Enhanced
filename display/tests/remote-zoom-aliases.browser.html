@@ -146,6 +146,20 @@
         const back = () => press({ key: 'Escape' }, document.activeElement);
         back();
         const menuStart = sent.length;
+        press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
+        mediaHandlers.nexttrack();
+        assert(document.activeElement.id === 'public-remote-close', 'Arrow and session echo must move focus just once');
+        mediaHandlers.previoustrack();
+        press({ key: 'ArrowUp', keyCode: 38 }, document.activeElement);
+        assert(document.activeElement.id === 'public-controls-toggle', 'Session-first navigation must move just once');
+        const toggle = document.activeElement;
+        const enter = press({ key: 'Enter', keyCode: 13 }, toggle);
+        if (!enter.defaultPrevented) toggle.click(); // Model the native activation for untrusted events.
+        mediaHandlers.pause();
+        assert(toggle.getAttribute('aria-expanded') === 'true', 'Enter followed by Pause must activate only once');
+        mediaHandlers.play();
+        assert(press({ key: 'Enter', keyCode: 13 }, toggle).defaultPrevented && toggle.getAttribute('aria-expanded') === 'false',
+          'Session-first activation should suppress native Enter');
         press({ keyCode: 228 }, document.activeElement);
         assert(document.activeElement.id === 'public-remote-close', 'Ring Right must move menu focus');
         press({ keyCode: 179 }, document.activeElement);
