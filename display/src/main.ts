@@ -305,11 +305,14 @@ function hasUserActivation(): boolean {
  */
 async function attemptVideoPlayback(): Promise<void> {
   if (!showingVideo || paused) return;
+  const generation = renderGeneration;
   try {
     await video.play();
     playbackBlocked = false;
     return;
   } catch (error) {
+    // Skipping or pausing can interrupt play(). Don't retry on the new clip.
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     reportPlaybackBlocked(error);
     // A redundant play() on an already-running video can be rejected; that is not a block.
     if (!video.paused) return;
@@ -330,6 +333,7 @@ async function attemptVideoPlayback(): Promise<void> {
     await video.play();
     playbackBlocked = false;
   } catch (error) {
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     reportPlaybackBlocked(error);
     if (!video.paused) return; // playing already; the retry was simply redundant
     playbackBlocked = true;
@@ -386,7 +390,9 @@ function unlockTvAudioFromUserGesture(event: Event): void {
   tvAudioFallbackActive = false;
   video.muted = false;
   video.defaultMuted = false;
+  const generation = renderGeneration;
   void video.play().catch((error) => {
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     // Some receiver builds still reject the first audible restart. Preserve visual playback.
     tvAudioUnlocked = false;
     tvAudioFallbackActive = true;
@@ -999,6 +1005,8 @@ function handleEvent(event: FrameEvent): void {
     case 'paused':
       receivedPausedEvent = true;
       paused = event.paused;
+      // Setting src on a paused skip would otherwise restart declarative autoplay.
+      video.autoplay = !paused;
       if (showingVideo) {
         if (paused) { video.pause(); stopVideoFramePump(); }
         else void attemptVideoPlayback();
@@ -1065,14 +1073,11 @@ function goPrevious(): void {
   sendControl({ type: 'previous' });
 }
 
-function navigateContext(direction: -1 | 1): void {
-  if (showingVideo && seekActiveVideo(video, direction * VIDEO_SEEK_SECONDS, true)) {
+function seekVideoStep(direction: -1 | 1): void {
+  if (seekActiveVideo(video, direction * VIDEO_SEEK_SECONDS, showingVideo)) {
     reportVideoPlayback(true);
     syncPublicVideoTimeline();
-    return;
   }
-  if (direction < 0) goPrevious();
-  else goNext();
 }
 
 function togglePause(): void {
@@ -1624,21 +1629,6 @@ function syncPublicVideoTimeline(): void {
 }
 
 function syncPublicControls(): void {
-  const videoSeekMode = showingVideo
-    && video.readyState >= 1
-    && Number.isFinite(video.duration)
-    && video.duration > 0;
-
-  publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="previous"], #control-previous').forEach((button) => {
-    button.textContent = videoSeekMode ? `↶${VIDEO_SEEK_SECONDS}` : '⏮';
-    button.setAttribute('data-label', videoSeekMode ? `Back ${VIDEO_SEEK_SECONDS}s` : 'Previous');
-    button.setAttribute('aria-label', videoSeekMode ? `Seek backward ${VIDEO_SEEK_SECONDS} seconds` : 'Previous item');
-  });
-  publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="next"], #control-next').forEach((button) => {
-    button.textContent = videoSeekMode ? `${VIDEO_SEEK_SECONDS}↷` : '⏭';
-    button.setAttribute('data-label', videoSeekMode ? `Forward ${VIDEO_SEEK_SECONDS}s` : 'Next');
-    button.setAttribute('aria-label', videoSeekMode ? `Seek forward ${VIDEO_SEEK_SECONDS} seconds` : 'Next item');
-  });
   publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="play-pause"], #control-pause').forEach((button) => {
     button.textContent = paused ? '▶' : '⏸';
     button.setAttribute('aria-label', paused ? 'Resume slideshow' : 'Pause slideshow');
@@ -1694,13 +1684,13 @@ function wirePublicControls(): void {
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="previous"], #control-previous').forEach((button) => {
     button.addEventListener('click', () => {
       registerPublicControlActivity();
-      navigateContext(-1);
+      goPrevious();
     });
   });
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="next"], #control-next').forEach((button) => {
     button.addEventListener('click', () => {
       registerPublicControlActivity();
-      navigateContext(1);
+      goNext();
     });
   });
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="play-pause"], #control-pause').forEach((button) => {
@@ -1714,6 +1704,12 @@ function wirePublicControls(): void {
     wireQuickActions(publicControls);
   }
 
+  for (const [id, direction] of [['public-video-back', -1], ['public-video-forward', 1]] as const) {
+    document.getElementById(id)?.addEventListener('click', () => {
+      registerPublicControlActivity();
+      seekVideoStep(direction);
+    });
+  }
   publicVideoSeek?.addEventListener('input', () => {
     publicTimelineScrubbing = true;
     registerPublicControlActivity();
@@ -1884,8 +1880,15 @@ function wireRemote(): void {
     const framing = zoomedKeyAction(action, { zoomed, panMode: remotePanMode, mediaKeyDpad });
     if (framing.kind !== 'default') {
       if (framing.kind === 'zoom') setZoom(config.zoom + framing.delta * ZOOM_STEP);
-      else if (framing.kind === 'navigate') navigateContext(framing.direction);
-      else if (framing.kind === 'pan') {
+      else if (framing.kind === 'seek' && showingVideo) seekVideoStep(framing.direction);
+      else if (framing.kind === 'navigate' || framing.kind === 'seek') {
+        // A held arrow should not race through several items. Dedicated
+        // rewind/fast-forward keys still navigate on photos.
+        if (!e.repeat) {
+          if (framing.direction < 0) goPrevious();
+          else goNext();
+        }
+      } else if (framing.kind === 'pan') {
         setPan(config.panX + framing.dx * PAN_STEP, config.panY + framing.dy * PAN_STEP);
         if (mediaKeyDpad) showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
       } else {
@@ -1900,10 +1903,10 @@ function wireRemote(): void {
       case 'back':
         return; // Unclaimed desktop Backspace retains its browser behavior.
       case 'next':
-        goNext();
+        if (!e.repeat) goNext();
         break;
       case 'previous':
-        goPrevious();
+        if (!e.repeat) goPrevious();
         break;
       case 'reset-view':
         resetZoomPan();

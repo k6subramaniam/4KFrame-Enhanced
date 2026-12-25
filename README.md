@@ -190,11 +190,16 @@ pick items in Google's UI, and they're imported onto the frame.
 
 ### TV remote / keyboard control
 When the display is open in an authenticated TV browser (or in private LAN mode with
-`FRAME_ADMIN_PASSWORD` unset), the remote drives it directly:
-**→ / ↓ / Next = next**, **← / ↑ / Prev = previous**, **OK / Play-Pause = pause/resume**
-(pausing stops auto-advance and pauses the current video). **`+` / `-` zoom**, and once
-zoomed in the **arrows pan** the image (zoom back to 1× to navigate again); **`0` resets**.
-Pause state is shared, so all displays and any Cast sender stay in sync.
+`FRAME_ADMIN_PASSWORD` unset), press **→** for the next item or **←** for the previous
+item at 1× zoom. The on-screen **Next** and **Previous** buttons always change items,
+even during a video or while zoomed in. Use **−10s**, **+10s** or the timeline to
+move within the current video. On Chromecast, the horizontal D-pad buttons still
+change items when the browser reports them as rewind and fast-forward.
+
+**↑ / ↓** or **`+` / `-`** adjust zoom. While zoomed in, **← / →** pan the picture.
+Zoom back to 1× to navigate again, or press **`0`** to reset the view.
+**OK / Play-Pause** toggles playback at 1×. Skipping while paused keeps the new
+item paused. Pause state is shared across displays and Cast senders.
 
 ### Aspect ratios & framing
 Every display composes each frame to **its own real screen**, so the same library casts

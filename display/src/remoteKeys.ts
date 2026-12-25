@@ -196,6 +196,10 @@ export function playerRemoteAction(
   if (mediaKeyDpad && (event.keyCode === 177 || event.keyCode === 176)) {
     return event.keyCode === 177 ? 'zoom-in' : 'zoom-out';
   }
+  // A WebView can report only the numeric code for the horizontal pair.
+  if (mediaKeyDpad && !action && (event.keyCode === 227 || event.keyCode === 228)) {
+    return event.keyCode === 227 ? 'seek-back' : 'seek-forward';
+  }
 
   // Explicit skip buttons control zoom on Samsung even if the menu has focus.
   // Tizen numbers take priority over an inconsistent reported key name.
