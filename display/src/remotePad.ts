@@ -55,16 +55,32 @@ export function createRemotePad(parent: HTMLElement, activate: (key: PadKey) => 
     pad.hidden = true;
   }
 
-  function show(active?: PadKey): void {
+  function show(active?: PadKey, hideAfterMs = 0): void {
     pad.hidden = false;
     for (const { key, button } of buttons) button.classList.toggle('active', key === active);
     window.clearTimeout(timer);
-    // An explicit ?pad=1 preview stays up until the first interaction.
-    if (active) timer = window.setTimeout(hide, 3500);
+    if (hideAfterMs > 0) timer = window.setTimeout(hide, hideAfterMs);
+  }
+
+  function addPinControl(pinned: boolean, onChange: (next: boolean) => void): void {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'remote-pad-pin';
+    button.tabIndex = -1;
+    button.textContent = 'Keep open';
+    button.setAttribute('aria-pressed', String(pinned));
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', () => {
+      if (pad.hidden) return;
+      pinned = !pinned;
+      button.setAttribute('aria-pressed', String(pinned));
+      onChange(pinned);
+    });
+    pad.appendChild(button);
   }
 
   return {
-    show, sync, hide,
+    show, sync, hide, addPinControl,
     get visible() { return !pad.hidden; },
     contains: (target: EventTarget | null) => target instanceof Node && pad.contains(target),
   };

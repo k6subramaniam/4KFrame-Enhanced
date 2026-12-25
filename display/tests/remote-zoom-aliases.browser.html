@@ -75,7 +75,7 @@
       const pad = document.getElementById('remote-pad');
       const lit = key => !pad.hidden && pad.querySelector('.active')?.dataset.padKey === key;
       const caption = key => pad.querySelector('[data-pad-key="' + key + '"]').textContent;
-      assert(pad.hidden, 'Wheel should start hidden');
+      assert(pad.hidden === (mode !== 'chromecast'), 'Chromecast Browser needs the wheel on startup');
       if (mode === 'samsung') {
         const focus = document.activeElement;
         const start = sent.length;
@@ -106,8 +106,54 @@
           'A delayed synthetic click should not trigger another action');
         await new Promise(resolve => setTimeout(resolve, 3200));
         assert(pad.hidden && hidden(), 'Wheel must time out without opening the dock');
+      } else if (mode === 'chromecast') {
+        const start = sent.length;
+        const pin = document.getElementById('remote-pad-pin');
+        assert(pin?.getAttribute('aria-pressed') === 'false' && hidden(), 'Missing Keep open option');
+        pin.click();
+        assert(pin.getAttribute('aria-pressed') === 'true', 'Unable to pin controls');
+        const back = () => press({ key: 'Escape' }, document.activeElement);
+        back();
+        assert(pad.hidden && !hidden(), 'Dock must replace the pinned wheel');
+        back();
+        assert(!pad.hidden && hidden(), 'Closing the dock must restore the pinned wheel');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        pin.click();
+        assert(pin.getAttribute('aria-pressed') === 'false', 'Unable to unpin controls');
+        back();
+        back();
+        assert(pad.hidden && hidden(), 'Dock dismissal must respect auto-hide');
+        mediaHandlers.pause();
+        press({ keyCode: 179 });
+        assert(lit('ok') && caption('ok') === 'Pan' && !meaningful(start).length,
+          'Duplicate Chromecast media deliveries paused playback or entered Pan');
+        mediaHandlers.pause();
+        press({ keyCode: 179 });
+        assert(caption('ok') === 'Done' && !meaningful(start).length, 'Session-first centre should enter Pan exactly once');
+        mediaHandlers.pause();
+        assert(caption('ok') === 'Pan' && !meaningful(start).length, 'Session-only centre should finish Pan');
+        back();
+        back();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        press({ keyCode: 179 });
+        press({ keyCode: 228 });
+        assert(lit('right') && meaningful(start).map(m => m.type).join() === 'next',
+          'First Chromecast press must reveal the wheel and keep Right available for skipping');
+        press({ keyCode: 179 });
+        mediaHandlers.pause();
+        assert(caption('ok') === 'Done' && meaningful(start).length === 1, 'Key-first centre should enter Pan exactly once');
+        press({ keyCode: 179 });
+        back();
+        back();
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'MediaPlayPause', bubbles: true }));
+        assert(lit('ok') && meaningful(start).length === 1, 'Keyup alone should only reveal the wheel');
+        back();
+        back();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        document.getElementById('video').click();
+        assert(!pad.hidden && hidden() && meaningful(start).length === 1, 'Virtual pointer click should reveal only the wheel');
       } else {
-        assert(!mediaHandlers.pause, 'Samsung media session logic leaked to another device');
+        assert(!mediaHandlers.pause, 'TV media session logic leaked to another device');
       }
       const next = [{ keyCode: 176 }, { key: 'MediaTrackNext', keyCode: 0 }, { code: 'MediaTrackNext' }, { key: 'XF86AudioNext' }];
       const previous = [{ keyCode: 177 }, { key: 'MediaTrackPrevious', keyCode: 0 }, { code: 'MediaTrackPrevious' }, { key: 'XF86AudioPrev' }];

@@ -213,7 +213,13 @@ out to 100% recentres the picture. The on-screen **Next** and **Previous** butto
 always change items. **−10s**, **+10s** and the timeline move within the video.
 Skipping while paused keeps the new item paused.
 
-On Chromecast, the player also recognizes a directional pad that reports media keys.
+In the **Browser app on Chromecast**, the wheel appears automatically for 7.6 seconds.
+If the TV intercepts ⏯, move the browser pointer or click the picture to bring it back.
+Select **Keep open** underneath the wheel to leave it visible on this device. Select it
+again to restore auto-hide. Opening `/?pad=always` keeps the wheel on for that URL.
+When the wheel is hidden during playback, the first centre press reveals it. With the
+wheel visible, the centre button pauses or resumes at 100% and toggles Pan when zoomed.
+The player also recognizes a directional pad that reports media keys.
 On a keyboard, **Enter** works like **OK**, **Space** pauses or resumes, and **0** resets the view.
 
 ### Aspect ratios & framing
