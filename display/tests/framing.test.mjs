@@ -53,10 +53,11 @@ test('TV button map: not zoomed, zoomed, and pan mode', () => {
   assert.deepEqual(zoomedKeyAction('play-pause', at(true, true)), { kind: 'toggle-pan' });
   // Next/previous keys and a desktop OK keep their usual meaning.
   assert.deepEqual(zoomedKeyAction('next', at(true, false)), { kind: 'default' });
-  // Elsewhere: OK still pauses, rewind/fast-forward still change items, arrows still pan.
+  // Elsewhere: OK still pauses, rewind/fast-forward seek, arrows still pan.
   const desktop = { zoomed: true, panMode: false, mediaKeyDpad: false };
   assert.deepEqual(zoomedKeyAction('select', desktop), { kind: 'default' });
-  assert.deepEqual(zoomedKeyAction('seek-forward', desktop), { kind: 'navigate', direction: 1 });
+  assert.deepEqual(zoomedKeyAction('seek-forward', desktop), { kind: 'seek', direction: 1 });
+  assert.deepEqual(zoomedKeyAction('seek-back', { ...desktop, zoomed: false }), { kind: 'seek', direction: -1 });
   assert.deepEqual(zoomedKeyAction('right', desktop), { kind: 'pan', dx: 1, dy: 0 });
   assert.deepEqual(zoomedKeyAction('zoom-in', { ...desktop, panMode: true }), { kind: 'zoom', delta: 1 });
 });

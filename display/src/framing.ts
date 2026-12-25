@@ -31,6 +31,7 @@ export type ZoomedKeyResult =
   | { kind: 'pan'; dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
   | { kind: 'toggle-pan' }
   | { kind: 'navigate'; direction: -1 | 1 }
+  | { kind: 'seek'; direction: -1 | 1 }
   | { kind: 'default' };
 
 /**
@@ -51,13 +52,14 @@ export function zoomedKeyAction(
     if (zoomed && panMode && mediaKeyDpad) return { kind: 'pan', dx: 0, dy: vertical };
     return { kind: 'zoom', delta: vertical === -1 ? 1 : -1 };
   }
-  // Arrow keys pan when zoomed everywhere. Rewind/fast-forward only do on a device whose
-  // ◀ ▶ arrive as those keys; elsewhere they keep changing items.
+  // On a media-key D-pad, rewind/fast-forward ARE the horizontal arrows.
+  // Elsewhere they're dedicated seek keys, independent of zoom.
   const arrow = action === 'right' ? 1 : action === 'left' ? -1 : 0;
   const seek = action === 'seek-forward' ? 1 : action === 'seek-back' ? -1 : 0;
-  if (arrow || seek) {
-    const direction = (arrow || seek) as -1 | 1;
-    if (zoomed && (arrow || mediaKeyDpad)) return { kind: 'pan', dx: direction, dy: 0 };
+  if (seek && !mediaKeyDpad) return { kind: 'seek', direction: seek };
+  const direction = arrow || seek;
+  if (direction) {
+    if (zoomed) return { kind: 'pan', dx: direction, dy: 0 };
     return { kind: 'navigate', direction };
   }
   if (zoomed && mediaKeyDpad && ['select', 'play-pause', 'play', 'pause'].includes(action)) return { kind: 'toggle-pan' };
