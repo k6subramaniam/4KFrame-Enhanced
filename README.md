@@ -192,35 +192,39 @@ pick items in Google's UI, and they're imported onto the frame.
 When the display is open in an authenticated TV browser (or in private LAN mode with
 `FRAME_ADMIN_PASSWORD` unset), use the directional pad on the player.
 
-On a Samsung remote, press **⏯** (right of Home) to bring up the round controls
-without interrupting playback. Press it again while the wheel is visible to pause.
-If paused, one press resumes playback. The wheel hides after 3.5 seconds of inactivity.
-If the TV browser keeps the media key, use the directional ring directly. Pressing
-**Right** skips immediately and shows the wheel. Open `/?remote=samsung&pad=1`
-to show the wheel on startup until the first action.
+**Samsung remote with the Browser app on Chromecast** — operate the physical
+ring directly. Each press works whether the wheel is visible or hidden.
 
-| Button | During playback | In Pan mode |
+| Physical button | During playback | In Pan mode |
 | --- | --- | --- |
-| **→ / ←** | Next / previous item at any zoom | Move right / left |
-| **↑ / ↓** | Zoom in / out in 10 percentage point steps, from 100% to 300% | Move up / down |
-| **OK** | Enter Pan when zoomed in. At 100%, pause or resume. | Finish panning |
+| **Right / Left** | Next / previous item at any zoom | Move right / left |
+| **Up / Down** | Zoom in / out by 10 percentage points (100% to 300%) | Move up / down |
+| **Tap centre** | Pause or resume at any zoom | Finish panning |
+| **Hold centre for 0.6 s** | Enter Pan when zoomed | Finish panning |
 | **Back / Return** | Open the controls | Finish panning |
-| **Samsung Play/Pause** | Show wheel, then pause. Resume if paused. | Pause or resume |
 
-The Pan indicator stays visible while the arrows move the view. Press **OK** or **Back**
-to finish, then press **→** to skip without losing your zoom or position. Zooming
-out to 100% recentres the picture. The on-screen **Next** and **Previous** buttons
-always change items. **−10s**, **+10s** and the timeline move within the video.
-Skipping while paused keeps the new item paused.
+The separate Play/Pause button also operates playback when the TV forwards it.
+Some remotes send centre and Play/Pause as the same key. The player handles the
+ring's media-key messages and Android Media Session actions in either order.
+Hold requires the browser to deliver a press and a release. After panning, tap
+centre or Back, then Right to skip without losing your zoom or position.
+Zooming out to 100% recentres the picture. Skipping while paused keeps the next
+item paused. **−10s**, **+10s** and the timeline move within a video.
 
-In the **Browser app on Chromecast**, the wheel appears automatically for 7.6 seconds.
-If the TV intercepts ⏯, move the browser pointer or click the picture to bring it back.
-Select **Keep open** underneath the wheel to leave it visible on this device. Select it
-again to restore auto-hide. Opening `/?pad=always` keeps the wheel on for that URL.
-When the wheel is hidden during playback, the first centre press reveals it. With the
-wheel visible, the centre button pauses or resumes at 100% and toggles Pan when zoomed.
-The player also recognizes a directional pad that reports media keys.
-On a keyboard, **Enter** works like **OK**, **Space** pauses or resumes, and **0** resets the view.
+If Browser moves a cursor when you press the ring, open `/?remote=ring` on the TV.
+This optional mode interprets straight cursor movement as directions and a click
+anywhere on the picture as centre. It replaces touch gestures and pointer selection
+on the wheel. Return to `/` for normal mouse operation. The player can only react
+to events delivered by the TV and Browser.
+
+The wheel appears automatically for 7.6 seconds on Chromecast Browser. **Keep open**
+pins it on this device. Select it again for auto-hide. The URL `/?pad=always`
+keeps it visible. These display options are independent of the physical keys.
+
+On a Samsung TV running the player directly, the dedicated **⏯** button opens
+the hidden wheel during playback. Press again to pause. At 100% OK toggles playback,
+and while zoomed OK toggles Pan. On a keyboard **Enter** works like OK, **Space**
+pauses or resumes and **0** resets the view.
 
 ### Aspect ratios & framing
 Every display composes each frame to **its own real screen**, so the same library casts

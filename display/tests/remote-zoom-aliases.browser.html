@@ -75,7 +75,7 @@
       const pad = document.getElementById('remote-pad');
       const lit = key => !pad.hidden && pad.querySelector('.active')?.dataset.padKey === key;
       const caption = key => pad.querySelector('[data-pad-key="' + key + '"]').textContent;
-      assert(pad.hidden === (mode !== 'chromecast'), 'Chromecast Browser needs the wheel on startup');
+      assert(pad.hidden === (mode !== 'chromecast' && mode !== 'ring'), 'Chromecast Browser needs the wheel on startup');
       if (mode === 'samsung') {
         const focus = document.activeElement;
         const start = sent.length;
@@ -123,35 +123,76 @@
         back();
         back();
         assert(pad.hidden && hidden(), 'Dock dismissal must respect auto-hide');
+        // The first press must operate the video even after the wheel fades.
+        const actions = () => meaningful(start).map(m => m.type).join();
         mediaHandlers.pause();
         press({ keyCode: 179 });
-        assert(lit('ok') && caption('ok') === 'Pan' && !meaningful(start).length,
-          'Duplicate Chromecast media deliveries paused playback or entered Pan');
-        mediaHandlers.pause();
-        press({ keyCode: 179 });
-        assert(caption('ok') === 'Done' && !meaningful(start).length, 'Session-first centre should enter Pan exactly once');
-        mediaHandlers.pause();
-        assert(caption('ok') === 'Pan' && !meaningful(start).length, 'Session-only centre should finish Pan');
+        assert(lit('ok') && actions() === 'pause', 'Session-first press must pause exactly once while zoomed');
+        emit({ type: 'paused', paused: true });
+        mediaHandlers.play();
+        emit({ type: 'paused', paused: false });
         back();
         back();
         await new Promise(resolve => setTimeout(resolve, 500));
         press({ keyCode: 179 });
-        press({ keyCode: 228 });
-        assert(lit('right') && meaningful(start).map(m => m.type).join() === 'next',
-          'First Chromecast press must reveal the wheel and keep Right available for skipping');
-        press({ keyCode: 179 });
         mediaHandlers.pause();
-        assert(caption('ok') === 'Done' && meaningful(start).length === 1, 'Key-first centre should enter Pan exactly once');
+        assert(actions() === 'pause,resume,pause', 'Key-first press must pause exactly once while zoomed');
+        emit({ type: 'paused', paused: true });
+        press({ key: 'Enter', keyCode: 13 });
+        emit({ type: 'paused', paused: false });
+        assert(actions() === 'pause,resume,pause,resume', 'Centre press should resume at any zoom');
+        press({ keyCode: 228 });
+        mediaHandlers.seekforward();
+        mediaHandlers.seekbackward();
+        press({ keyCode: 227 });
+        assert(actions().endsWith('resume,next,previous'), 'Horizontal keys must skip once per press');
+        mediaHandlers.previoustrack();
+        press({ keyCode: 177 });
+        press({ keyCode: 176 });
+        mediaHandlers.nexttrack();
+        assert(meaningful(start).length === 8 && meaningful(start).slice(-2).map(m => m.patch.zoom).join() === '1.5,1.4',
+          'Vertical media actions must zoom once each');
+        const held = type => window.dispatchEvent(new KeyboardEvent(type,
+          { key: 'MediaPlayPause', keyCode: 179, bubbles: true, cancelable: true }));
+        held('keydown');
+        await new Promise(resolve => setTimeout(resolve, 1400));
+        mediaHandlers.pause();
+        held('keyup');
+        mediaHandlers.pause();
+        assert(caption('ok') === 'Done' && meaningful(start).length === 8, 'Holding centre should pan without pausing');
+        press({ keyCode: 228 });
+        assert(meaningful(start).at(-1).patch.panX === 0.3, 'Right must pan in Pan mode');
         press({ keyCode: 179 });
+        assert(caption('ok') === 'Pause' && meaningful(start).length === 9, 'Tap must finish Pan without pausing');
         back();
         back();
-        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'MediaPlayPause', bubbles: true }));
-        assert(lit('ok') && meaningful(start).length === 1, 'Keyup alone should only reveal the wheel');
-        back();
-        back();
+        held('keyup');
+        assert(lit('ok') && meaningful(start).at(-1).type === 'pause', 'A release alone must operate playback');
         await new Promise(resolve => setTimeout(resolve, 500));
         document.getElementById('video').click();
-        assert(!pad.hidden && hidden() && meaningful(start).length === 1, 'Virtual pointer click should reveal only the wheel');
+        assert(!pad.hidden && hidden() && meaningful(start).length === 10, 'Ordinary pointer should still work');
+      } else if (mode === 'ring') {
+        const start = sent.length;
+        const move = (x, y) => window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+        const wait = () => new Promise(resolve => setTimeout(resolve, 125));
+        move(50, 50);
+        move(50, 45);
+        await wait();
+        move(55, 45);
+        move(60, 45);
+        await wait();
+        move(55, 45);
+        await wait();
+        move(55, 50);
+        await wait();
+        document.getElementById('video').click();
+        assert(meaningful(start).map(m => m.type).join() === 'publicConfig,next,previous,publicConfig,pause',
+          'D-pad emulated as virtual cursor movement should not require aiming or double-skip');
+        move(65, 50);
+        press({ keyCode: 228 });
+        await wait();
+        assert(meaningful(start).length === 6 && meaningful(start).at(-1).type === 'next', 'Key should cancel pointer emulation');
+        syncZoom(1.4);
       } else {
         assert(!mediaHandlers.pause, 'TV media session logic leaked to another device');
       }

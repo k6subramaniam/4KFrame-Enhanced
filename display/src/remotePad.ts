@@ -81,6 +81,7 @@ export function createRemotePad(parent: HTMLElement, activate: (key: PadKey) => 
 
   return {
     show, sync, hide, addPinControl,
+    ignorePointer: () => { pad.style.pointerEvents = 'none'; },
     get visible() { return !pad.hidden; },
     contains: (target: EventTarget | null) => target instanceof Node && pad.contains(target),
   };

@@ -11,5 +11,6 @@ test('actual player handler zooms for TV media-key aliases and preserves desktop
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=chromecast');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=forced&dpad=media');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=desktop');
+    await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=ring&remote=ring');
   });
 });
