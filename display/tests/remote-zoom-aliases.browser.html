@@ -127,6 +127,11 @@
         press({ keyCode: 179 });
         assert(lit('ok') && caption('ok') === 'Pan' && !meaningful(start).length,
           'Duplicate Chromecast media deliveries paused playback or entered Pan');
+        mediaHandlers.pause();
+        press({ keyCode: 179 });
+        assert(caption('ok') === 'Done' && !meaningful(start).length, 'Session-first centre should enter Pan exactly once');
+        mediaHandlers.pause();
+        assert(caption('ok') === 'Pan' && !meaningful(start).length, 'Session-only centre should finish Pan');
         back();
         back();
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -135,7 +140,8 @@
         assert(lit('right') && meaningful(start).map(m => m.type).join() === 'next',
           'First Chromecast press must reveal the wheel and keep Right available for skipping');
         press({ keyCode: 179 });
-        assert(caption('ok') === 'Done', 'Chromecast centre must still enter Pan while visible');
+        mediaHandlers.pause();
+        assert(caption('ok') === 'Done' && meaningful(start).length === 1, 'Key-first centre should enter Pan exactly once');
         press({ keyCode: 179 });
         back();
         back();

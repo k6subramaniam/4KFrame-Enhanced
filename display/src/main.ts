@@ -1921,7 +1921,11 @@ function wireRemote(): void {
         navigator.mediaSession.setActionHandler(action, () => {
           if (duplicatePlaybackPress('session')) return;
           remotePointerGuard.noteRemote(performance.now());
-          runPlayerAction(action === 'pause' && !paused ? 'play-pause' : action, false, true);
+          // Browser reports the same centre press via Android's media session
+          // or key 179. Whichever arrives first must honour the Pan/Done label.
+          // Only Samsung's dedicated playback button bypasses framing.
+          const change = action === 'pause' ? !paused : paused;
+          runPlayerAction(change ? 'play-pause' : action, false, !chromecastBrowser);
         });
       } catch { /* Older TVs can expose the API without supporting both actions. */ }
     }
