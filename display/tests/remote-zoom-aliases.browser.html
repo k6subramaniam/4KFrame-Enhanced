@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><title>RUNNING</title>
+  <style>.is-hidden { display: none !important; }</style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="gl"></canvas><div id="video-bg"></div><video id="video"></video>
+    <div id="clock"></div><div id="caption"></div><div id="qr"><img alt=""></div><div id="status"></div>
+    <section id="public-controls">
+      <nav id="public-bottom-controller" class="is-hidden" inert aria-hidden="true">
+        <button id="public-controls-toggle" type="button">Expand panel</button>
+        <button id="public-remote-close" type="button">Close</button>
+        <button type="button" data-control="previous">Previous</button>
+        <button type="button" data-control="play-pause">Play</button>
+        <button type="button" data-control="next">Next</button>
+        <aside id="public-control-panel" hidden><div id="public-settings"></div></aside>
+      </nav>
+    </section>
+  </div>
+  <pre id="result"></pre>
+  <script type="module">
+    import { defaultConfig } from '@4kframe/shared';
+    const mode = new URLSearchParams(location.search).get('profile') ?? 'desktop';
+    const ua = mode === 'samsung' ? 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) SamsungBrowser/3.0'
+      : mode === 'chromecast' ? 'Mozilla/5.0 (Linux; Android 14; Chromecast Build/UTTA; wv) AppleWebKit/537.36 Chrome/158.0 Mobile Safari/537.36'
+      : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158.0 Safari/537.36';
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua });
+    const sent = [];
+    const checked = [];
+    let socket;
+    let current = { ...defaultConfig(), zoom: 1.4, panX: 0.2, panY: -0.3, motion: 'off' };
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() {
+        socket = this;
+        queueMicrotask(() => {
+          this.onopen?.({});
+          emit({ type: 'config', config: current });
+          emit({ type: 'paused', paused: false });
+          emit({ type: 'hold', holding: false });
+        });
+      }
+      send(message) { sent.push(JSON.parse(message)); }
+      close() {}
+    }
+    const emit = (event) => socket.onmessage?.({ data: JSON.stringify(event) });
+    globalThis.WebSocket = FakeWebSocket;
+    const assert = (value, message) => { if (!value) throw new Error(message); };
+    const press = (fields, target = window) => {
+      const event = new KeyboardEvent('keydown', { key: fields.key ?? 'Unidentified', code: fields.code ?? '', bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'keyCode', { value: fields.keyCode ?? 0 });
+      target.dispatchEvent(event);
+      const release = new KeyboardEvent('keyup', { key: fields.key ?? 'Unidentified', code: fields.code ?? '', bubbles: true });
+      Object.defineProperty(release, 'keyCode', { value: fields.keyCode ?? 0 });
+      target.dispatchEvent(release);
+      return event;
+    };
+    const meaningful = (start) => sent.slice(start).filter((message) => ['publicConfig', 'next', 'previous', 'pause', 'resume'].includes(message.type));
+    const hidden = () => document.getElementById('public-bottom-controller').classList.contains('is-hidden');
+    const syncZoom = (zoom) => {
+      current = { ...current, zoom, panX: 0.2, panY: -0.3 };
+      emit({ type: 'config', config: current });
+    };
+    try {
+      await import('/src/main.ts');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert(hidden(), 'Controls must begin hidden');
+      const next = [{ keyCode: 176 }, { key: 'MediaTrackNext', keyCode: 0 }, { code: 'MediaTrackNext' }, { key: 'XF86AudioNext' }];
+      const previous = [{ keyCode: 177 }, { key: 'MediaTrackPrevious', keyCode: 0 }, { code: 'MediaTrackPrevious' }, { key: 'XF86AudioPrev' }];
+      if (mode === 'desktop') {
+        for (const beforePlay of [true, false]) {
+          if (!beforePlay) press({ key: 'MediaPlayPause', keyCode: 179 });
+          for (const [events, expected] of [[next, 'next'], [previous, 'previous']]) {
+            for (const event of events) {
+              const start = sent.length;
+              press(event);
+              const commands = meaningful(start);
+              assert(commands.length === 1 && commands[0].type === expected, 'Desktop media key changed mapping: ' + JSON.stringify({ event, commands }));
+              checked.push({ event, expected });
+            }
+          }
+        }
+      } else {
+        const top = mode === 'samsung' ? next : previous;
+        const bottom = mode === 'samsung' ? previous : next;
+        const zoomPress = (event, from, expected, target = window) => {
+          syncZoom(from);
+          const start = sent.length;
+          const key = press(event, target);
+          const commands = meaningful(start);
+          assert(commands.length === 1 && commands[0].type === 'publicConfig'
+            && Math.abs(commands[0].patch.zoom - expected) < 0.0001,
+            'Up/Down must zoom exactly once, never navigate: ' + JSON.stringify({ mode, event, commands, expected }));
+          assert(key.defaultPrevented && hidden(), 'Zoom must consume the key and keep controls hidden');
+          if (expected === 1) assert(commands[0].patch.panX === 0 && commands[0].patch.panY === 0, 'Minimum zoom must reset pan');
+          checked.push({ event, expected });
+        };
+        for (const event of top) zoomPress(event, 1.4, 1.6);
+        for (const event of bottom) zoomPress(event, 1.4, 1.2);
+        zoomPress(top[1], 3, 3);
+        zoomPress(bottom[1], 1, 1);
+        zoomPress({ key: 'MediaTrackPrevious', keyCode: 38 }, 1.4, 1.6);
+        zoomPress({ key: 'MediaTrackNext', keyCode: 40 }, 1.4, 1.2);
+        press({ key: 'Enter', keyCode: 10009 });
+        assert(!hidden(), 'Return must still open the controls');
+        const start = sent.length;
+        press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
+        assert(!hidden() && meaningful(start).length === 0, 'Menu Down must move focus instead of zooming');
+        zoomPress(top[1], 1.4, 1.6, document.activeElement);
+        window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 20, clientY: 20 }));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        assert(hidden(), 'Synthetic pointer movement after zoom must not reopen controls');
+      }
+      document.getElementById('result').textContent = JSON.stringify({ passed: true, mode, checked });
+      document.title = 'PASS';
+    } catch (error) {
+      document.getElementById('result').textContent = String(error?.stack ?? error);
+      document.title = 'FAIL';
+    }
+  </script>
+</body>
+</html>

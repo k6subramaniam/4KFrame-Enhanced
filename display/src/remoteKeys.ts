@@ -187,34 +187,40 @@ export function playerRemoteAction(
   const action = remoteAction(event);
   if (action === 'back') return action;
 
-  // Some TV browsers send no arrow keys at all: the remote's D-pad arrives as media keys.
-  // Recorded on the user's TV (Dec 13 2026, ?debug=1): ▲ = MediaTrackPrevious / 177,
-  // ▼ = MediaTrackNext / 176, ◀ ▶ = MediaRewind 227 / MediaFastForward 228, OK = 179.
-  // On the player ▲ zooms in and ▼ zooms out; ◀ ▶ keep changing items (seek-back/forward).
-  // Only on such a device (see isMediaKeyDpadDevice): elsewhere the same codes are real
-  // media keys, which must keep skipping even after other media keys were pressed.
-  if (mediaKeyDpad && (event.keyCode === 177 || event.keyCode === 176)) {
-    return event.keyCode === 177 ? 'zoom-in' : 'zoom-out';
-  }
+  // Tizen's distinctive skip codes override browser wrappers with inconsistent
+  // names. Keep this profile separate from the Chromecast media-key D-pad.
+  if (samsungRemote && event.keyCode === 10233) return 'zoom-in';
+  if (samsungRemote && event.keyCode === 10232) return 'zoom-out';
 
-  // Explicit skip buttons control zoom on Samsung even if the menu has focus.
-  // Tizen numbers take priority over an inconsistent reported key name.
+  // A real directional code is stronger evidence than a media-key label. Do
+  // this before the skip aliases, including on Samsung and inside the menu.
+  const up = action === 'up' || event.keyCode === 38 || event.code === 'ArrowUp';
+  const down = action === 'down' || event.keyCode === 40 || event.code === 'ArrowDown';
+  if (up) return menuActive ? 'up' : 'zoom-in';
+  if (down) return menuActive ? 'down' : 'zoom-out';
+
+  // Normalize ONLY dedicated track aliases, not ChannelUp/PageUp/n/p. A TV
+  // browser can supply the name, code, number, or a name with keyCode=0.
+  const names = [event.key, event.code];
+  const track = event.keyCode === 176 ? 'next'
+    : event.keyCode === 177 ? 'previous'
+    : names.some((name) => name === 'MediaTrackNext' || name === 'XF86AudioNext') ? 'next'
+    : names.some((name) => name === 'MediaTrackPrevious' || name === 'XF86AudioPrev') ? 'previous'
+    : null;
+
+  // Recorded on the user's Chromecast: top = Previous/177, bottom = Next/176.
+  // The same named-only events must not fall through to media navigation.
+  if (mediaKeyDpad && track) return track === 'previous' ? 'zoom-in' : 'zoom-out';
+
+  // The pictured Samsung skip layout is top Next, bottom Previous. Apply its
+  // mapping consistently to both names and 176/177, but only with Samsung
+  // evidence; desktop media keys must never activate this profile themselves.
   if (samsungRemote) {
-    if (event.keyCode === 10233) return 'zoom-in';
-    if (event.keyCode === 10232) return 'zoom-out';
-    if ([event.key, event.code].some((name) => name === 'MediaTrackNext' || name === 'XF86AudioNext')) return 'zoom-in';
-    if ([event.key, event.code].some((name) => name === 'MediaTrackPrevious' || name === 'XF86AudioPrev')) return 'zoom-out';
-    // Some TV browser modes report vertical navigation as PageUp/PageDown.
+    if (track) return track === 'next' ? 'zoom-in' : 'zoom-out';
     if (!menuActive && (event.keyCode === 33 || event.key === 'PageUp' || event.code === 'PageUp')) return 'zoom-in';
     if (!menuActive && (event.keyCode === 34 || event.key === 'PageDown' || event.code === 'PageDown')) return 'zoom-out';
   }
 
-  if (!menuActive) {
-    // Never require a Tizen key or UA to arrive before the first directional
-    // press. A browser can send just the standard arrows for its TV remote.
-    if (action === 'up' || event.keyCode === 38 || event.code === 'ArrowUp') return 'zoom-in';
-    if (action === 'down' || event.keyCode === 40 || event.code === 'ArrowDown') return 'zoom-out';
-  }
   return action;
 }
 
@@ -278,8 +284,8 @@ export function registerTizenMediaKeys(
       device.registerKey(name);
       registered.push(name);
     } catch {
-      // Older TVs don't know every name, and an app without the tv.inputdevice privilege
-      // throws on all of them. Neither is worth failing startup over.
+      // Older TVs don't know every name, and an app without the tv.inputdevice
+      // privilege throws on all of them. Neither is worth failing startup over.
     }
   }
   return registered;
