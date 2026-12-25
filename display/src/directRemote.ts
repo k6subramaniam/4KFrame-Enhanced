@@ -51,17 +51,17 @@ export class RemoteDeliveries {
  * to the shared player. Other keys and loss of focus cancel the gesture. */
 export function centreGesture(onTap: () => void, onHold: () => void) {
   let timer: number | undefined;
-  let ignoreEchoUntil = -Infinity;
+  let held = false;
   function cancel(): void {
     window.clearTimeout(timer);
     timer = undefined;
-    ignoreEchoUntil = -Infinity;
+    held = false;
   }
   function begin(): void {
     cancel();
     timer = window.setTimeout(() => {
       timer = undefined;
-      ignoreEchoUntil = performance.now() + 500;
+      held = true;
       onHold();
     }, 600);
   }
@@ -70,7 +70,9 @@ export function centreGesture(onTap: () => void, onHold: () => void) {
     cancel();
     if (tap) onTap();
   }
-  return { begin, end, cancel, get active() { return timer !== undefined || performance.now() < ignoreEchoUntil; } };
+  // Keep ignoring playback echoes for the entire hold, including when
+  // Android dispatches the media action immediately before keyup.
+  return { begin, end, cancel, get active() { return held || timer !== undefined; } };
 }
 
 /** Optional adapter for Browser's virtual mouse mode. Ignore diagonal travel,

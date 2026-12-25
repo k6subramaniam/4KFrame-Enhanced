@@ -155,7 +155,7 @@
         const held = type => window.dispatchEvent(new KeyboardEvent(type,
           { key: 'MediaPlayPause', keyCode: 179, bubbles: true, cancelable: true }));
         held('keydown');
-        await new Promise(resolve => setTimeout(resolve, 700));
+        await new Promise(resolve => setTimeout(resolve, 1400));
         mediaHandlers.pause();
         held('keyup');
         mediaHandlers.pause();
