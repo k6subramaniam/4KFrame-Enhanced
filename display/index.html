@@ -75,7 +75,16 @@
       #remote-pad [data-pad-key="left"] { left: 18%; }
       #remote-pad [data-pad-key="right"] { left: 82%; }
       #remote-pad [data-pad-key="ok"] { background: #35455e; box-shadow: inset 0 0 0 .1em #7187a5; }
-      #remote-pad button.active, #remote-pad button:active {
+      #remote-pad #remote-pad-pin {
+        top: calc(100% + 2.25em); width: 10em; height: 3em; border-radius: 1.5em;
+        flex-direction: row; background: rgba(13, 22, 38, .92); border: .12em solid #abbdd5;
+      }
+      #remote-pad #remote-pad-pin::before {
+        content: ''; width: .85em; height: .85em; margin-right: .6em; border-radius: .2em;
+        border: .12em solid currentColor; line-height: .8; text-align: center;
+      }
+      #remote-pad #remote-pad-pin[aria-pressed="true"]::before { content: '✓'; }
+      #remote-pad button.active, #remote-pad button:active, #remote-pad #remote-pad-pin[aria-pressed="true"] {
         background: #a7e1ff; color: #061a2b; box-shadow: 0 0 1.5em rgba(56, 189, 248, .38);
       }
       #debug-panel { position: fixed; top: 2vh; left: 2vw; z-index: 99; margin: 0;
