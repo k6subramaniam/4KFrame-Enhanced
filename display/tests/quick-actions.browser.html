@@ -180,7 +180,22 @@
           movePointer();
           await wait(150);
           assert(hidden(), 'Remote key release must also suppress pointer emulation');
+          // While the wheel is active a pointer should be able to reach it
+          // without a second overlay replacing it. Back opens/closes the dock
+          // explicitly so each pointer-only check starts on a clear screen.
+          const wheel = document.getElementById('remote-pad');
+          const dismissWheel = () => {
+            press('Unidentified', 10009);
+            assert(wheel.hidden && !hidden(), 'Back must replace the wheel with the dock');
+            press('Unidentified', 10009, toggle);
+            assert(wheel.hidden && hidden(), 'A second Back must clear the dock');
+          };
+          await wait(500);
+          movePointer('mousemove');
+          await wait(150);
+          assert(!wheel.hidden && hidden(), 'A pointer stopping outside the wheel must leave it available');
           for (const [key, type] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous'], ['ChannelDown', 'next'], ['ChannelUp', 'previous']]) {
+            dismissWheel();
             await wait(500);
             movePointer('mousemove');
             await wait(150);
@@ -229,6 +244,7 @@
           await wait(150);
           assert(hidden(), 'Zoom key must also suppress synthetic pointer movement');
           syncZoom(1.4);
+          dismissWheel();
           await wait(500);
           movePointer();
           await wait(150);

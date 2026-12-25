@@ -1346,12 +1346,11 @@ function registerAmbientControlActivity(input: ControlInput): void {
 
 function registerPointerMovement(event: MouseEvent): void {
   // Let a pointer travel across the picture to the wheel without replacing it.
-  if (remotePad.contains(event.target)) {
+  if (remotePad.visible) {
     cancelPendingPointerReveal();
     return;
   }
   if (!remotePointerGuard.noteMovement(performance.now(), event.clientX, event.clientY)) return;
-  if (remotePad.visible) cancelPendingPointerReveal();
   if (bottomControllerVisible()) {
     registerAmbientControlActivity('pointer-move');
     return;
