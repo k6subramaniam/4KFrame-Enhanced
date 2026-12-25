@@ -294,9 +294,18 @@ test('physical arrow codes win over media labels, including menu focus and TV pr
   for (const samsung of [false, true]) {
     for (const mediaDpad of [false, true]) {
       for (const menu of [false, true]) {
+        assert.equal(playerRemoteAction({ key: 'MediaTrackPrevious', keyCode: 37 }, samsung, menu, mediaDpad), 'left');
+        assert.equal(playerRemoteAction({ key: 'MediaTrackNext', keyCode: 39 }, samsung, menu, mediaDpad), 'right');
         assert.equal(playerRemoteAction({ key: 'MediaTrackPrevious', keyCode: 38 }, samsung, menu, mediaDpad), menu ? 'up' : 'zoom-in');
         assert.equal(playerRemoteAction({ key: 'MediaTrackNext', keyCode: 40 }, samsung, menu, mediaDpad), menu ? 'down' : 'zoom-out');
       }
     }
+  }
+});
+
+test('Samsung centre aliases stay distinct from the dedicated playback button', () => {
+  for (const key of ['Enter', 'OK', 'Select', 'NumpadEnter']) {
+    assert.equal(playerRemoteAction({ key }, true), 'select');
+    assert.equal(playerRemoteAction({ key, keyCode: 10252 }, true), 'play-pause');
   }
 });

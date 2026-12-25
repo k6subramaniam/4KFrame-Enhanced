@@ -12,7 +12,13 @@
       <div id="status"></div>
       <section id="public-controls">
         <nav id="public-bottom-controller">
-          <button id="next" type="button" data-control="next">Next</button>
+          <div id="public-video-timeline" class="hidden">
+            <button id="public-video-back" type="button">−10s</button>
+            <input id="public-video-seek" type="range" min="0" max="1000" />
+            <button id="public-video-forward" type="button">+10s</button>
+          </div>
+          <button id="previous" type="button" data-control="previous" data-label="Previous" aria-label="Previous item">⏮</button>
+          <button id="next" type="button" data-control="next" data-label="Next" aria-label="Next item">⏭</button>
         </nav>
         <button id="public-controls-toggle" type="button">Controls</button>
         <aside id="public-control-panel"><div id="public-settings"></div></aside>
@@ -137,12 +143,84 @@
           paused: { configurable: true, value: false },
           readyState: { configurable: true, value: 2 },
           videoWidth: { configurable: true, value: 1920 },
-          currentTime: { configurable: true, value: 1 },
+          duration: { configurable: true, value: 90 },
+          currentTime: { configurable: true, writable: true, value: 25 },
         });
         video.dispatchEvent(new Event('timeupdate'));
         const confirmedReadyPlay = sent.some(message => message.type === 'mediaPresented'
           && message.itemId === 'video-1' && message.presentationId === 'video-fixture-appearance');
-        document.getElementById('next').click();
+        // A loaded video must not turn the skip buttons or D-pad into 10-second seeks.
+        // Repeat a state sync after metadata is available, just as the live player does.
+        emit({ type: 'hold', holding: false });
+        const press = (key, keyCode, repeat = false) => window.dispatchEvent(
+          new KeyboardEvent('keydown', { key, keyCode, repeat, cancelable: true, bubbles: true }),
+        );
+        const navigation = () => sent.filter(m => ['next', 'previous', 'seek'].includes(m.type)).map(m => m.type);
+        function checkSkip(type, activate) {
+          const before = navigation().length;
+          const time = video.currentTime;
+          activate();
+          const commands = navigation().slice(before);
+          if (commands.length !== 1 || commands[0] !== type || video.currentTime !== time) {
+            throw new Error(type + ' sent ' + JSON.stringify(commands) + ' and moved from ' + time + ' to ' + video.currentTime);
+          }
+        }
+        for (const type of ['next', 'previous']) {
+          const button = document.getElementById(type);
+          checkSkip(type, () => button.click());
+          if (button.dataset.label.toLowerCase() !== type || button.getAttribute('aria-label').toLowerCase() !== type + ' item') {
+            throw new Error('Skip label changed during playback: ' + type);
+          }
+        }
+        function checkSeek(activate, time) {
+          const before = navigation().length;
+          activate();
+          if (video.currentTime !== time || navigation().length !== before) throw new Error('Expected seek to ' + time);
+        }
+        checkSeek(() => document.getElementById('public-video-forward').click(), 35);
+        checkSeek(() => document.getElementById('public-video-back').click(), 25);
+        const slider = document.getElementById('public-video-seek');
+        checkSeek(() => {
+          slider.value = '500';
+          slider.dispatchEvent(new Event('change'));
+        }, 45);
+        checkSkip('next', () => { press('ArrowRight', 39); press('ArrowRight', 39, true); });
+        checkSkip('previous', () => press('ArrowLeft', 37));
+        if (new URLSearchParams(location.search).get('dpad') === 'media') {
+          checkSkip('next', () => press('MediaFastForward', 228));
+          checkSkip('previous', () => press('MediaRewind', 227));
+          checkSkip('next', () => press('Unidentified', 228));
+          checkSkip('previous', () => press('Unidentified', 227));
+        } else {
+          checkSeek(() => press('MediaFastForward', 417), 55);
+          checkSeek(() => press('MediaRewind', 412), 45);
+        }
+        // Rapid taps must accumulate without waiting for the server. Enter Pan
+        // immediately, then leave it without disturbing playback or the crop.
+        const mediaDpad = new URLSearchParams(location.search).get('dpad') === 'media';
+        const ok = () => mediaDpad ? press('MediaPlayPause', 179) : press('Enter', 13);
+        const right = () => mediaDpad ? press('MediaFastForward', 228) : press('ArrowRight', 39);
+        const up = () => mediaDpad ? press('MediaTrackPrevious', 177) : press('ArrowUp', 38);
+        const start = sent.length;
+        up();
+        up();
+        ok();
+        right();
+        up();
+        ok();
+        const changes = sent.slice(start).filter(m => m.type !== 'playbackState');
+        const crop = changes.at(-1)?.patch;
+        if (changes.length !== 4 || changes.some(m => m.type !== 'publicConfig')
+            || crop.zoom !== 1.2 || crop.panX !== 0.1 || crop.panY !== -0.1 || video.currentTime !== 45) {
+          throw new Error('Unexpected framing during video playback: ' + JSON.stringify(changes));
+        }
+        checkSkip('next', right);
+        checkSkip('previous', () => press('ArrowLeft', 37));
+        emit({ type: 'paused', paused: true });
+        checkSkip('next', () => press('ArrowRight', 39));
+        if (video.autoplay) throw new Error('A paused skip would start the next video');
+        emit({ type: 'paused', paused: false });
+        if (!video.autoplay) throw new Error('Resume did not restore autoplay');
         const status = document.getElementById('status');
         const passed = noPrematurePlayCount && confirmedReadyPlay && gestureRequired && initialMutedPlayback
           && audibleAttemptStarted

@@ -31,42 +31,70 @@ export type ZoomedKeyResult =
   | { kind: 'pan'; dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
   | { kind: 'toggle-pan' }
   | { kind: 'navigate'; direction: -1 | 1 }
+  | { kind: 'seek'; direction: -1 | 1 }
   | { kind: 'default' };
 
-/**
- * The TV remote's button map on the player. Built for a TV that sends only ▲ ▼ ◀ ▶ and OK
- * (as media keys on the user's Chromecast):
- *   - Not zoomed: ▲/▼ zoom, ◀/▶ previous/next, OK pause/play.
- *   - Zoomed:     ▲/▼ zoom, ◀/▶ pan left/right, OK switches to pan mode.
- *   - Pan mode:   ▲/▼/◀/▶ pan, OK switches back to zoom. Zooming out to 100% ends it.
- * `action` is what playerRemoteAction resolved for the key.
- */
+/** Outside Pan, left/right always change items. Only OK opts into four-way panning. */
 export function zoomedKeyAction(
   action: string,
   state: { zoomed: boolean; panMode: boolean; mediaKeyDpad: boolean },
 ): ZoomedKeyResult {
   const { zoomed, panMode, mediaKeyDpad } = state;
+  const panning = zoomed && panMode;
   const vertical = action === 'zoom-in' || action === 'up' ? -1 : action === 'zoom-out' || action === 'down' ? 1 : 0;
   if (vertical) {
-    if (zoomed && panMode && mediaKeyDpad) return { kind: 'pan', dx: 0, dy: vertical };
+    if (panning) return { kind: 'pan', dx: 0, dy: vertical };
     return { kind: 'zoom', delta: vertical === -1 ? 1 : -1 };
   }
-  // Arrow keys pan when zoomed everywhere. Rewind/fast-forward only do on a device whose
-  // ◀ ▶ arrive as those keys; elsewhere they keep changing items.
+  // Only on a media-key D-pad do rewind/fast-forward represent horizontal arrows.
   const arrow = action === 'right' ? 1 : action === 'left' ? -1 : 0;
   const seek = action === 'seek-forward' ? 1 : action === 'seek-back' ? -1 : 0;
-  if (arrow || seek) {
-    const direction = (arrow || seek) as -1 | 1;
-    if (zoomed && (arrow || mediaKeyDpad)) return { kind: 'pan', dx: direction, dy: 0 };
+  if (seek && !mediaKeyDpad) return { kind: 'seek', direction: seek };
+  const direction = arrow || seek;
+  if (direction) {
+    if (panning) return { kind: 'pan', dx: direction, dy: 0 };
     return { kind: 'navigate', direction };
   }
-  if (zoomed && mediaKeyDpad && ['select', 'play-pause', 'play', 'pause'].includes(action)) return { kind: 'toggle-pan' };
+  // Chromecast sends the centre press as MediaPlayPause. Samsung has a
+  // separate Play/Pause button which must still work at every zoom level.
+  if (zoomed && (action === 'select' || (mediaKeyDpad && action === 'play-pause'))) return { kind: 'toggle-pan' };
   return { kind: 'default' };
 }
 
-/** What the badge says after a key, so the current mode is always visible. */
-export function framingBadge(zoom: number, panMode: boolean, mediaKeyDpad: boolean): string {
-  const level = 'Zoom ' + Math.round(zoom * 100) + '%';
-  if (zoom <= 1.001 || !mediaKeyDpad) return level;
-  return panMode ? 'Pan mode · ▲▼◀▶ move · OK to zoom' : level + ' · ◀▶ pan · OK for pan mode';
+export function framingBadge(zoom: number, panMode: boolean): string {
+  const percent = Math.round(zoom * 100) + '%';
+  if (zoom <= 1.001) return 'Zoom ' + percent;
+  return panMode ? 'Pan ' + percent + ' · ↑ ↓ ← → move · OK to finish'
+    : 'Zoom ' + percent + ' · ← → skip · OK to pan';
+}
+
+/** Keep successive remote taps responsive even when the server is still
+ * saving the previous view. Only superseded views we actually sent are
+ * masked. Unrelated settings and changes from another controller still apply. */
+export class PendingFraming {
+  private sent: ManualFraming[] = [];
+  private expires = 0;
+
+  record(view: ManualFraming, now: number): void {
+    if (now >= this.expires) this.clear();
+    this.expires = now + 2500;
+    this.sent.push(view);
+    if (this.sent.length > 32) this.sent.shift();
+  }
+
+  reconcile(view: ManualFraming, now: number): ManualFraming | undefined {
+    if (!this.sent.length) return;
+    const index = this.sent.findIndex(item => item.zoom === view.zoom
+      && item.panX === view.panX && item.panY === view.panY);
+    if (index < 0 || now >= this.expires) {
+      this.clear();
+      return;
+    }
+    this.sent.splice(0, index + 1);
+    return this.sent[this.sent.length - 1];
+  }
+
+  clear(): void {
+    this.sent.length = 0;
+  }
 }

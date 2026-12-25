@@ -190,11 +190,24 @@ pick items in Google's UI, and they're imported onto the frame.
 
 ### TV remote / keyboard control
 When the display is open in an authenticated TV browser (or in private LAN mode with
-`FRAME_ADMIN_PASSWORD` unset), the remote drives it directly:
-**→ / ↓ / Next = next**, **← / ↑ / Prev = previous**, **OK / Play-Pause = pause/resume**
-(pausing stops auto-advance and pauses the current video). **`+` / `-` zoom**, and once
-zoomed in the **arrows pan** the image (zoom back to 1× to navigate again); **`0` resets**.
-Pause state is shared, so all displays and any Cast sender stay in sync.
+`FRAME_ADMIN_PASSWORD` unset), use the directional pad on the player.
+
+| Button | During playback | In Pan mode |
+| --- | --- | --- |
+| **→ / ←** | Next / previous item at any zoom | Move right / left |
+| **↑ / ↓** | Zoom in / out in 10 percentage point steps, from 100% to 300% | Move up / down |
+| **OK** | Enter Pan when zoomed in. At 100%, pause or resume. | Finish panning |
+| **Back / Return** | Open the controls | Finish panning |
+| **Samsung Play/Pause** | Pause or resume | Pause or resume |
+
+The Pan indicator stays visible while the arrows move the view. Press **OK** or **Back**
+to finish, then press **→** to skip without losing your zoom or position. Zooming
+out to 100% recentres the picture. The on-screen **Next** and **Previous** buttons
+always change items. **−10s**, **+10s** and the timeline move within the video.
+Skipping while paused keeps the new item paused.
+
+On Chromecast, the player also recognizes a directional pad that reports media keys.
+On a keyboard, **Enter** works like **OK**, **Space** pauses or resumes, and **0** resets the view.
 
 ### Aspect ratios & framing
 Every display composes each frame to **its own real screen**, so the same library casts

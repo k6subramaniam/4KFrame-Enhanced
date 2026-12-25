@@ -29,7 +29,7 @@ import { applyOverlays, setCaption, setStatus } from './overlays.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
-import { framingBadge, manualFramingActive, zoomBadgeText, zoomedKeyAction, zoomKeyText } from './framing.js';
+import { framingBadge, manualFramingActive, PendingFraming, zoomBadgeText, zoomedKeyAction, zoomKeyText, type ManualFraming } from './framing.js';
 import { isMediaKeyDpadDevice, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
 
@@ -87,8 +87,9 @@ let videoSkipTimer: ReturnType<typeof window.setTimeout> | undefined;
 let displayMediaToken: string | undefined;
 /** `?debug=1` — the on-screen diagnostics panel, and the key log that feeds it. */
 const debugEnabled = new URLSearchParams(window.location.search).has('debug');
-/** Remote pan mode: OK while zoomed lets ▲▼ pan instead of zoom. Ends at 100%. */
+/** Local to this remote. Zoom itself is still shared with the other displays. */
 let remotePanMode = false;
+const pendingFraming = new PendingFraming();
 /** This device's remote sends its D-pad as media keys (the user's Chromecast). */
 const mediaKeyDpad = isMediaKeyDpadDevice(navigator.userAgent, window.location.search);
 const PLAYBACK_REPORT_INTERVAL_MS = 1_000;
@@ -305,11 +306,14 @@ function hasUserActivation(): boolean {
  */
 async function attemptVideoPlayback(): Promise<void> {
   if (!showingVideo || paused) return;
+  const generation = renderGeneration;
   try {
     await video.play();
     playbackBlocked = false;
     return;
   } catch (error) {
+    // Skipping or pausing can interrupt play(). Don't retry on the new clip.
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     reportPlaybackBlocked(error);
     // A redundant play() on an already-running video can be rejected; that is not a block.
     if (!video.paused) return;
@@ -330,6 +334,7 @@ async function attemptVideoPlayback(): Promise<void> {
     await video.play();
     playbackBlocked = false;
   } catch (error) {
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     reportPlaybackBlocked(error);
     if (!video.paused) return; // playing already; the retry was simply redundant
     playbackBlocked = true;
@@ -386,7 +391,9 @@ function unlockTvAudioFromUserGesture(event: Event): void {
   tvAudioFallbackActive = false;
   video.muted = false;
   video.defaultMuted = false;
+  const generation = renderGeneration;
   void video.play().catch((error) => {
+    if (generation !== renderGeneration || !showingVideo || paused) return;
     // Some receiver builds still reject the first audible restart. Preserve visual playback.
     tvAudioUnlocked = false;
     tvAudioFallbackActive = true;
@@ -855,15 +862,24 @@ function hideVideo(): void {
   syncPublicControls();
 }
 
+// The frame pump stops when paused. Paint the new frame after a skip, seek or pan.
+function paintPausedFrame(): void {
+  if (paused && showingVideo && videoSourceReady && video.readyState >= 2) drawGlVideoFrame();
+}
+
 /** Recompose the current content for a new screen size or fill/aspect/zoom change (no transition). */
 async function rerender(): Promise<void> {
   stopMotion();
   if (showingVideo && lastVideoItem) {
     layoutVideo(lastVideoItem);
+    paintPausedFrame();
     return;
   }
   if (lastItems) {
+    const generation = renderGeneration;
+    const view = config;
     const frame = await composeCurrent(lastItems);
+    if (generation !== renderGeneration || view !== config || liveCastActive) return;
     renderer.show(frame);
     prevFrame = frame;
     if (lastItems.length === 1 && !paused) startMotion();
@@ -948,23 +964,32 @@ function endLiveCast(): void {
 const zoomBadge = document.getElementById('zoom-badge');
 let zoomBadgeTimer: ReturnType<typeof window.setTimeout> | undefined;
 
-/** Brief confirmation that a zoom press landed, from the TV remote or the phone. */
+/** Keep the alternate arrow behavior visible until the viewer leaves Pan. */
 function showZoomBadge(text: string): void {
   if (!zoomBadge) return;
-  zoomBadge.textContent = text;
+  if (zoomBadge.textContent !== text) zoomBadge.textContent = text;
+  zoomBadge.classList.toggle('panning', remotePanMode);
   zoomBadge.classList.remove('hidden');
   window.clearTimeout(zoomBadgeTimer);
-  zoomBadgeTimer = window.setTimeout(() => zoomBadge.classList.add('hidden'), 1500);
+  if (!remotePanMode) zoomBadgeTimer = window.setTimeout(() => zoomBadge.classList.add('hidden'), 2300);
+}
+
+function setRemotePanMode(active: boolean): void {
+  if (remotePanMode === active) return;
+  remotePanMode = active;
+  showZoomBadge(framingBadge(config.zoom, active));
 }
 
 function handleEvent(event: FrameEvent): void {
   switch (event.type) {
     case 'config': {
-      const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, event.config.zoom);
+      const pending = pendingFraming.reconcile(event.config, performance.now());
+      const next = pending ? { ...event.config, ...pending } : event.config;
+      const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, next.zoom);
       receivedConfigEvent = true;
-      config = event.config;
-      if (config.zoom <= 1.001) remotePanMode = false;
-      if (zoomText) showZoomBadge(zoomText);
+      config = next;
+      if (config.zoom <= 1.001) setRemotePanMode(false);
+      if (zoomText) showZoomBadge(framingBadge(config.zoom, remotePanMode));
       applyScreenTransform();
       syncActiveVideoPlaybackProperties(true);
       applyOverlays(config);
@@ -974,12 +999,14 @@ function handleEvent(event: FrameEvent): void {
       break;
     }
     case 'show':
+      if (lastShowEvent?.presentationId !== event.presentationId) setRemotePanMode(false);
       // Always remember the latest real payload, even while a live cast covers the screen,
       // so ending the cast can repaint instantly without waiting for the next rotation.
       lastShowEvent = event;
       if (!liveCastActive) renderItems(event.items, event.interactive, event.presentationId).catch((err) => console.error(err));
       break;
     case 'liveCast':
+      setRemotePanMode(false);
       startLiveCast(event.liveCast);
       break;
     case 'liveCastEnd':
@@ -999,6 +1026,8 @@ function handleEvent(event: FrameEvent): void {
     case 'paused':
       receivedPausedEvent = true;
       paused = event.paused;
+      // Setting src on a paused skip would otherwise restart declarative autoplay.
+      video.autoplay = !paused;
       if (showingVideo) {
         if (paused) { video.pause(); stopVideoFramePump(); }
         else void attemptVideoPlayback();
@@ -1024,6 +1053,8 @@ function handleEvent(event: FrameEvent): void {
 }
 
 video.addEventListener('loadedmetadata', () => reportVideoPlayback(true));
+video.addEventListener('loadeddata', paintPausedFrame);
+video.addEventListener('seeked', paintPausedFrame);
 // The browser is the authority on whether playback actually started — clear any
 // "autoplay blocked" notice from here rather than trying to track every play() path.
 video.addEventListener('playing', () => {
@@ -1045,12 +1076,13 @@ video.addEventListener('seeked', () => reportVideoPlayback(true));
  * TV remote / keyboard control. D-pad and OK on TV browsers arrive as arrow + Enter keys;
  * media remotes send the Media* keys. All control flows through the same WebSocket protocol.
  *
- * When zoomed in (zoom > 1), the D-pad arrows pan the image instead of navigating; zoom out
- * to 1× to navigate again. `+`/`-` zoom, `0` resets.
+ * Left/right skip at any zoom. Press OK while zoomed to pan with all four arrows.
  */
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.2;
+const REMOTE_ZOOM_STEP = 0.1;
+const REMOTE_REPEAT_MS = 100;
 const PAN_STEP = 0.1;
 
 function clampN(v: number, lo: number, hi: number): number {
@@ -1065,14 +1097,11 @@ function goPrevious(): void {
   sendControl({ type: 'previous' });
 }
 
-function navigateContext(direction: -1 | 1): void {
-  if (showingVideo && seekActiveVideo(video, direction * VIDEO_SEEK_SECONDS, true)) {
+function seekVideoStep(direction: -1 | 1): void {
+  if (seekActiveVideo(video, direction * VIDEO_SEEK_SECONDS, showingVideo)) {
     reportVideoPlayback(true);
     syncPublicVideoTimeline();
-    return;
   }
-  if (direction < 0) goPrevious();
-  else goNext();
 }
 
 function togglePause(): void {
@@ -1083,14 +1112,35 @@ function adjustConfig(patch: Partial<FrameConfig>): void {
   sendControl({ type: 'publicConfig', patch });
 }
 
+/** Apply a remote press before the round trip so the next press uses the visible view. */
+function applyRemoteView(view: ManualFraming, repeat: boolean): void {
+  if (!receivedConfigEvent || socket?.readyState !== WebSocket.OPEN) return;
+  if (repeat && view.zoom === config.zoom && view.panX === config.panX && view.panY === config.panY) return;
+  pendingFraming.record(view, performance.now());
+  config = { ...config, ...view };
+  adjustConfig(view);
+  rerender().catch((err) => console.error(err));
+}
+
+function remoteStep(value: number, delta: number, min: number, max: number): number {
+  return clampN(Math.round((value + delta) * 1000) / 1000, min, max);
+}
+
+function zoomFromRemote(delta: number, repeat: boolean): void {
+  const zoom = remoteStep(config.zoom, delta * REMOTE_ZOOM_STEP, MIN_ZOOM, MAX_ZOOM);
+  const level = zoomKeyText(config.zoom, zoom, MIN_ZOOM, MAX_ZOOM);
+  const reset = zoom <= MIN_ZOOM + 0.001;
+  applyRemoteView(reset ? { zoom: MIN_ZOOM, panX: 0, panY: 0 } : { zoom, panX: config.panX, panY: config.panY }, repeat);
+  if (reset) setRemotePanMode(false);
+  showZoomBadge(level.includes('·') ? level : framingBadge(zoom, false));
+}
 
 function setZoom(zoom: number): void {
   const z = clampN(zoom, MIN_ZOOM, MAX_ZOOM);
-  if (z <= MIN_ZOOM + 0.001) remotePanMode = false;
+  if (z <= MIN_ZOOM + 0.001) setRemotePanMode(false);
   // Answer every zoom press on screen at once, including at 100% or 300%, where nothing changes.
   const text = zoomKeyText(clampN(config.zoom, MIN_ZOOM, MAX_ZOOM), z <= MIN_ZOOM + 0.001 ? MIN_ZOOM : z, MIN_ZOOM, MAX_ZOOM);
-  showZoomBadge(z > MIN_ZOOM + 0.001 && mediaKeyDpad && !text.includes('·')
-    ? framingBadge(z, false, true) : text);
+  showZoomBadge(text.includes('·') ? text : framingBadge(z, remotePanMode));
   adjustConfig(z <= MIN_ZOOM + 0.001 ? { zoom: MIN_ZOOM, panX: 0, panY: 0 } : { zoom: z });
 }
 
@@ -1102,6 +1152,7 @@ function setPan(panX: number, panY: number): void {
 }
 
 function resetZoomPan(): void {
+  setRemotePanMode(false);
   adjustConfig({ zoom: MIN_ZOOM, panX: 0, panY: 0 });
 }
 
@@ -1624,21 +1675,6 @@ function syncPublicVideoTimeline(): void {
 }
 
 function syncPublicControls(): void {
-  const videoSeekMode = showingVideo
-    && video.readyState >= 1
-    && Number.isFinite(video.duration)
-    && video.duration > 0;
-
-  publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="previous"], #control-previous').forEach((button) => {
-    button.textContent = videoSeekMode ? `↶${VIDEO_SEEK_SECONDS}` : '⏮';
-    button.setAttribute('data-label', videoSeekMode ? `Back ${VIDEO_SEEK_SECONDS}s` : 'Previous');
-    button.setAttribute('aria-label', videoSeekMode ? `Seek backward ${VIDEO_SEEK_SECONDS} seconds` : 'Previous item');
-  });
-  publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="next"], #control-next').forEach((button) => {
-    button.textContent = videoSeekMode ? `${VIDEO_SEEK_SECONDS}↷` : '⏭';
-    button.setAttribute('data-label', videoSeekMode ? `Forward ${VIDEO_SEEK_SECONDS}s` : 'Next');
-    button.setAttribute('aria-label', videoSeekMode ? `Seek forward ${VIDEO_SEEK_SECONDS} seconds` : 'Next item');
-  });
   publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="play-pause"], #control-pause').forEach((button) => {
     button.textContent = paused ? '▶' : '⏸';
     button.setAttribute('aria-label', paused ? 'Resume slideshow' : 'Pause slideshow');
@@ -1694,13 +1730,13 @@ function wirePublicControls(): void {
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="previous"], #control-previous').forEach((button) => {
     button.addEventListener('click', () => {
       registerPublicControlActivity();
-      navigateContext(-1);
+      goPrevious();
     });
   });
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="next"], #control-next').forEach((button) => {
     button.addEventListener('click', () => {
       registerPublicControlActivity();
-      navigateContext(1);
+      goNext();
     });
   });
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="play-pause"], #control-pause').forEach((button) => {
@@ -1714,6 +1750,12 @@ function wirePublicControls(): void {
     wireQuickActions(publicControls);
   }
 
+  for (const [id, direction] of [['public-video-back', -1], ['public-video-forward', 1]] as const) {
+    document.getElementById(id)?.addEventListener('click', () => {
+      registerPublicControlActivity();
+      seekVideoStep(direction);
+    });
+  }
   publicVideoSeek?.addEventListener('input', () => {
     publicTimelineScrubbing = true;
     registerPublicControlActivity();
@@ -1805,19 +1847,28 @@ function isCastReceiver(): boolean {
 }
 
 function wireRemote(): void {
+  let lastFrameStep = -Infinity;
+  const isPlayerKey = (e: KeyboardEvent) => remoteAction(e) || isTvRemoteSignal(e)
+    || (mediaKeyDpad && (e.keyCode === 227 || e.keyCode === 228));
   window.addEventListener('keyup', (e) => {
-    if (remoteAction(e) || isTvRemoteSignal(e)) noteRemoteInput(e);
+    if (isPlayerKey(e)) noteRemoteInput(e);
   }, { capture: true });
   window.addEventListener('keydown', (e) => {
     // Capture before the browser's spatial navigation/default button activation.
     // This must work even if a Samsung browser reports a generic desktop UA.
-    if (remoteAction(e) || isTvRemoteSignal(e)) noteRemoteInput(e);
+    if (isPlayerKey(e)) noteRemoteInput(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = bottomControllerVisible() && keyboardControlsActive
       && isPublicControlTarget(target);
     const action = playerRemoteAction(e, samsungRemoteDetected, inControls, mediaKeyDpad);
     noteRemoteKey(e, action);
     if (!action) return;
+
+    if (action === 'back' && remotePanMode && !inControls) {
+      e.preventDefault();
+      if (!e.repeat) setRemotePanMode(false);
+      return;
+    }
 
     // Return deliberately enters the remote menu, even if the pointer happened
     // to reveal it already. Escape is the equivalent keyboard shortcut. Do not
@@ -1878,38 +1929,54 @@ function wireRemote(): void {
       }
     }
 
-    const zoomed = config.zoom > 1.01;
-    if (!zoomed) remotePanMode = false;
-    // Zoom, pan and pan mode: see zoomedKeyAction for the button map.
-    const framing = zoomedKeyAction(action, { zoomed, panMode: remotePanMode, mediaKeyDpad });
+    const zoomed = config.zoom > 1.001;
+    const space = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Space' || e.keyCode === 32;
+    // Space and Samsung's dedicated Play/Pause remain playback controls.
+    const framing = space || e.keyCode === 10252
+      ? { kind: 'default' } as const
+      : zoomedKeyAction(action, { zoomed, panMode: remotePanMode, mediaKeyDpad });
     if (framing.kind !== 'default') {
-      if (framing.kind === 'zoom') setZoom(config.zoom + framing.delta * ZOOM_STEP);
-      else if (framing.kind === 'navigate') navigateContext(framing.direction);
-      else if (framing.kind === 'pan') {
-        setPan(config.panX + framing.dx * PAN_STEP, config.panY + framing.dy * PAN_STEP);
-        if (mediaKeyDpad) showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
-      } else {
-        remotePanMode = !remotePanMode;
-        showZoomBadge(framingBadge(config.zoom, remotePanMode, true));
+      e.preventDefault();
+      if (framing.kind === 'zoom' || framing.kind === 'pan') {
+        const now = performance.now();
+        if (e.repeat && now - lastFrameStep < REMOTE_REPEAT_MS) return;
+        lastFrameStep = now;
+      }
+      if (framing.kind === 'zoom') zoomFromRemote(framing.delta, e.repeat);
+      else if (framing.kind === 'seek' && showingVideo) seekVideoStep(framing.direction);
+      else if (framing.kind === 'navigate' || framing.kind === 'seek') {
+        // A held arrow should not race through several items. Dedicated
+        // rewind/fast-forward keys still navigate on photos.
+        if (!e.repeat) {
+          if (framing.direction < 0) goPrevious();
+          else goNext();
+        }
+      } else if (framing.kind === 'pan') {
+        applyRemoteView({
+          zoom: config.zoom,
+          panX: remoteStep(config.panX, framing.dx * PAN_STEP, -1, 1),
+          panY: remoteStep(config.panY, framing.dy * PAN_STEP, -1, 1),
+        }, e.repeat);
+      } else if (!e.repeat) {
+        setRemotePanMode(!remotePanMode);
       }
       hidePlayerControls();
-      e.preventDefault();
       return;
     }
     switch (action) {
       case 'back':
         return; // Unclaimed desktop Backspace retains its browser behavior.
       case 'next':
-        goNext();
+        if (!e.repeat) goNext();
         break;
       case 'previous':
-        goPrevious();
+        if (!e.repeat) goPrevious();
         break;
       case 'reset-view':
         resetZoomPan();
         break;
       case 'select': case 'play-pause':
-        togglePause();
+        if (!e.repeat) togglePause();
         break;
       // Discrete transport keys say which state they want, unlike the toggle. Obeying them
       // literally is what a TV expects: pressing ▶ on an already-playing frame does nothing
@@ -1979,6 +2046,8 @@ function connect(): void {
   };
   ws.onclose = () => {
     window.clearInterval(displayHeartbeatTimer);
+    pendingFraming.clear();
+    setRemotePanMode(false);
     if (socket === ws) socket = null;
     setStatus('Reconnecting…');
     // Controls send over this socket, so leaving them enabled while it's down means

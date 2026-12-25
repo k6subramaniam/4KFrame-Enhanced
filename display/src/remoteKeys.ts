@@ -41,6 +41,9 @@ const BY_NAME: Record<string, RemoteAction> = {
   Right: 'right',
 
   Enter: 'select',
+  OK: 'select',
+  Select: 'select',
+  NumpadEnter: 'select',
   ' ': 'select',
   Spacebar: 'select',
   Space: 'select',
@@ -158,6 +161,8 @@ export function remoteAction(event: RemoteKeyEvent): RemoteAction | null {
   // Samsung Return is sometimes labelled Enter by a browser wrapper. The
   // distinctive numeric Return code is unambiguous even in that case.
   if (event.keyCode === 10009) return 'back';
+  // Keep the dedicated Samsung Play/Pause distinct from the centre button.
+  if (event.keyCode === 10252) return 'play-pause';
   const byKey = event.key ? BY_NAME[event.key] : undefined;
   if (byKey) return byKey;
   const byCode = event.code ? BY_NAME[event.code] : undefined;
@@ -187,6 +192,11 @@ export function playerRemoteAction(
   const action = remoteAction(event);
   if (action === 'back') return action;
 
+  // A WebView can report only the numeric code for the horizontal pair.
+  if (mediaKeyDpad && !action && (event.keyCode === 227 || event.keyCode === 228)) {
+    return event.keyCode === 227 ? 'seek-back' : 'seek-forward';
+  }
+
   // Tizen's distinctive skip codes override browser wrappers with inconsistent
   // names. Keep this profile separate from the Chromecast media-key D-pad.
   if (samsungRemote && event.keyCode === 10233) return 'zoom-in';
@@ -198,6 +208,9 @@ export function playerRemoteAction(
   const down = action === 'down' || event.keyCode === 40 || event.code === 'ArrowDown';
   if (up) return menuActive ? 'up' : 'zoom-in';
   if (down) return menuActive ? 'down' : 'zoom-out';
+
+  if (event.keyCode === 37 || event.code === 'ArrowLeft') return 'left';
+  if (event.keyCode === 39 || event.code === 'ArrowRight') return 'right';
 
   // Normalize ONLY dedicated track aliases, not ChannelUp/PageUp/n/p. A TV
   // browser can supply the name, code, number, or a name with keyCode=0.
