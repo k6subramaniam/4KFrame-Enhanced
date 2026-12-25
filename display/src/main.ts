@@ -26,6 +26,7 @@ import {
 import { GLRenderer, type GLRect, type GLVideoOrientation } from './gl.js';
 import { compose, contentRect } from './compositor.js';
 import { applyOverlays, setCaption, setStatus } from './overlays.js';
+import { createRemotePad, type PadKey } from './remotePad.js';
 import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
@@ -977,6 +978,7 @@ function showZoomBadge(text: string): void {
 function setRemotePanMode(active: boolean): void {
   if (remotePanMode === active) return;
   remotePanMode = active;
+  syncRemotePad();
   showZoomBadge(framingBadge(config.zoom, active));
 }
 
@@ -988,6 +990,7 @@ function handleEvent(event: FrameEvent): void {
       const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, next.zoom);
       receivedConfigEvent = true;
       config = next;
+      syncRemotePad();
       if (config.zoom <= 1.001) setRemotePanMode(false);
       if (zoomText) showZoomBadge(framingBadge(config.zoom, remotePanMode));
       applyScreenTransform();
@@ -1026,6 +1029,7 @@ function handleEvent(event: FrameEvent): void {
     case 'paused':
       receivedPausedEvent = true;
       paused = event.paused;
+      syncRemotePad();
       // Setting src on a paused skip would otherwise restart declarative autoplay.
       video.autoplay = !paused;
       if (showingVideo) {
@@ -1283,6 +1287,7 @@ function cancelPendingPointerReveal(): void {
 }
 
 function showBottomController(): void {
+  remotePad.hide();
   cancelPendingPointerReveal();
   bottomController?.classList.remove('is-hidden', 'is-dim');
   controlsToggle?.classList.remove('is-hidden');
@@ -1340,7 +1345,13 @@ function registerAmbientControlActivity(input: ControlInput): void {
 }
 
 function registerPointerMovement(event: MouseEvent): void {
+  // Let a pointer travel across the picture to the wheel without replacing it.
+  if (remotePad.contains(event.target)) {
+    cancelPendingPointerReveal();
+    return;
+  }
   if (!remotePointerGuard.noteMovement(performance.now(), event.clientX, event.clientY)) return;
+  if (remotePad.visible) cancelPendingPointerReveal();
   if (bottomControllerVisible()) {
     registerAmbientControlActivity('pointer-move');
     return;
@@ -1787,6 +1798,7 @@ function wirePublicControls(): void {
   // The guard deduplicates the pair and filters stationary events.
   window.addEventListener('mousemove', registerPointerMovement, { passive: true });
   const pointerPressed = (e: MouseEvent, touch = false): void => {
+    if (remotePad.contains(e.target)) return;
     if (!remotePointerGuard.allowsPointer(performance.now())) return;
     // Desktop mouse users can still use keyboard controls after clicking one.
     if (!tvRemoteDetected && bottomControllerVisible() && isPublicControlTarget(e.target)) {
@@ -1800,7 +1812,9 @@ function wirePublicControls(): void {
   if (typeof PointerEvent === 'undefined') {
     document.addEventListener('mousedown', (e) => pointerPressed(e), { passive: true });
   }
-  window.addEventListener('touchstart', () => registerAmbientControlActivity('touch'), { passive: true });
+  window.addEventListener('touchstart', (e) => {
+    if (!remotePad.contains(e.target)) registerAmbientControlActivity('touch');
+  }, { passive: true });
   window.addEventListener('focusin', (e) => {
     if (isPublicControlTarget(e.target) && bottomControllerVisible()) registerAmbientControlActivity('focus');
   });
@@ -1810,8 +1824,13 @@ function wirePublicControls(): void {
   // Prevent a synthesized activation after a playback key from waking the
   // just-dismissed controls. Explicit menu keyboard activation is still native.
   window.addEventListener('click', (e) => {
-    if (!keyboardControlsActive && !remotePointerGuard.allowsPointer(performance.now())
-        && isPublicControlTarget(e.target)) {
+    if (keyboardControlsActive) return;
+    const guarded = !remotePointerGuard.allowsPointer(performance.now());
+    // Slow TVs can deliver an extra activation even after the pointer guard
+    // expires. The dock is inert behind the wheel. OK is handled on keydown.
+    const repeatedKey = e.detail === 0 && e.target instanceof Element && e.target.closest('[data-pad-key].active');
+    if ((isPublicControlTarget(e.target) && (guarded || remotePad.visible))
+        || (remotePad.contains(e.target) && (guarded || repeatedKey))) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -1846,8 +1865,43 @@ function isCastReceiver(): boolean {
   return Boolean(window.cast?.framework) || /\bCrKey\b/.test(navigator.userAgent);
 }
 
+const remotePad = createRemotePad(app, key => {
+  runPlayerAction(key === 'ok' ? 'select' : key);
+});
+
+function syncRemotePad(): void {
+  remotePad.sync(config.zoom > 1.001, remotePanMode, paused);
+}
+
+function showRemotePad(key?: PadKey): void {
+  hidePlayerControls();
+  remotePad.show(key);
+  syncRemotePad();
+}
+
 function wireRemote(): void {
-  let lastFrameStep = -Infinity;
+  // Some TV browsers route Play/Pause to the active media session instead
+  // of keydown. If both arrive, consume the second delivery of the same press.
+  let lastPlaybackSource: 'session' | 'key' | undefined;
+  let lastPlaybackTime = -Infinity;
+  function duplicatePlaybackPress(source: 'session' | 'key'): boolean {
+    const now = performance.now();
+    if (lastPlaybackSource !== source && now - lastPlaybackTime < 250) return true;
+    lastPlaybackSource = source;
+    lastPlaybackTime = now;
+    return false;
+  }
+  if (samsungRemoteDetected && !mediaKeyDpad && navigator.mediaSession?.setActionHandler) {
+    for (const action of ['play', 'pause'] as const) {
+      try {
+        navigator.mediaSession.setActionHandler(action, () => {
+          if (duplicatePlaybackPress('session')) return;
+          remotePointerGuard.noteRemote(performance.now());
+          runPlayerAction(action === 'pause' && !paused ? 'play-pause' : action);
+        });
+      } catch { /* Older TVs can expose the API without supporting both actions. */ }
+    }
+  }
   const isPlayerKey = (e: KeyboardEvent) => remoteAction(e) || isTvRemoteSignal(e)
     || (mediaKeyDpad && (e.keyCode === 227 || e.keyCode === 228));
   window.addEventListener('keyup', (e) => {
@@ -1866,7 +1920,10 @@ function wireRemote(): void {
 
     if (action === 'back' && remotePanMode && !inControls) {
       e.preventDefault();
-      if (!e.repeat) setRemotePanMode(false);
+      if (!e.repeat) {
+        setRemotePanMode(false);
+        remotePad.hide();
+      }
       return;
     }
 
@@ -1929,72 +1986,80 @@ function wireRemote(): void {
       }
     }
 
-    const zoomed = config.zoom > 1.001;
-    const space = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Space' || e.keyCode === 32;
-    // Space and Samsung's dedicated Play/Pause remain playback controls.
-    const framing = space || e.keyCode === 10252
-      ? { kind: 'default' } as const
-      : zoomedKeyAction(action, { zoomed, panMode: remotePanMode, mediaKeyDpad });
-    if (framing.kind !== 'default') {
-      e.preventDefault();
-      if (framing.kind === 'zoom' || framing.kind === 'pan') {
-        const now = performance.now();
-        if (e.repeat && now - lastFrameStep < REMOTE_REPEAT_MS) return;
-        lastFrameStep = now;
-      }
-      if (framing.kind === 'zoom') zoomFromRemote(framing.delta, e.repeat);
-      else if (framing.kind === 'seek' && showingVideo) seekVideoStep(framing.direction);
-      else if (framing.kind === 'navigate' || framing.kind === 'seek') {
-        // A held arrow should not race through several items. Dedicated
-        // rewind/fast-forward keys still navigate on photos.
-        if (!e.repeat) {
-          if (framing.direction < 0) goPrevious();
-          else goNext();
-        }
-      } else if (framing.kind === 'pan') {
-        applyRemoteView({
-          zoom: config.zoom,
-          panX: remoteStep(config.panX, framing.dx * PAN_STEP, -1, 1),
-          panY: remoteStep(config.panY, framing.dy * PAN_STEP, -1, 1),
-        }, e.repeat);
-      } else if (!e.repeat) {
-        setRemotePanMode(!remotePanMode);
-      }
-      hidePlayerControls();
-      return;
-    }
-    switch (action) {
-      case 'back':
-        return; // Unclaimed desktop Backspace retains its browser behavior.
-      case 'next':
-        if (!e.repeat) goNext();
-        break;
-      case 'previous':
-        if (!e.repeat) goPrevious();
-        break;
-      case 'reset-view':
-        resetZoomPan();
-        break;
-      case 'select': case 'play-pause':
-        if (!e.repeat) togglePause();
-        break;
-      // Discrete transport keys say which state they want, unlike the toggle. Obeying them
-      // literally is what a TV expects: pressing ▶ on an already-playing frame does nothing
-      // rather than stopping it.
-      case 'play':
-        if (paused) sendControl({ type: 'resume' });
-        break;
-      case 'pause': case 'stop':
-        if (!paused) sendControl({ type: 'pause' });
-        break;
-      default:
-        return;
-    }
-    // Playback commands never reveal the on-screen remote, even on TVs
-    // reporting a generic browser identity or firing synthetic focus events.
-    hidePlayerControls();
+    if (action === 'back') return; // Leave unclaimed desktop Backspace alone.
     e.preventDefault();
+    if ((action === 'play-pause' || action === 'play' || action === 'pause') && duplicatePlaybackPress('key')) return;
+    const space = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'Space' || e.keyCode === 32;
+    runPlayerAction(action, e.repeat, space || e.keyCode === 10252);
   }, { capture: true });
+
+  if (!bottomControllerVisible() && new URLSearchParams(location.search).get('pad') === '1') showRemotePad();
+}
+
+let lastFrameStep = -Infinity;
+
+/** Keyboard, remote and pointer presses on the pad share one action path. */
+function runPlayerAction(action: RemoteAction, repeat = false, playbackOnly = false): void {
+  // Samsung's separate Play/Pause button raises the wheel without stopping
+  // a playing clip. A second press pauses. A paused clip always resumes.
+  const openOnly = action === 'play-pause' && samsungRemoteDetected && !mediaKeyDpad
+    && !remotePad.visible && !paused && !remotePanMode;
+  const framing = playbackOnly ? { kind: 'default' } as const
+    : zoomedKeyAction(action, { zoomed: config.zoom > 1.001, panMode: remotePanMode, mediaKeyDpad });
+  if (framing.kind === 'zoom' || framing.kind === 'pan') {
+    const now = performance.now();
+    if (repeat && now - lastFrameStep < REMOTE_REPEAT_MS) return;
+    lastFrameStep = now;
+  }
+  switch (framing.kind) {
+    case 'zoom':
+      zoomFromRemote(framing.delta, repeat);
+      showRemotePad(framing.delta > 0 ? 'up' : 'down');
+      return;
+    case 'pan':
+      applyRemoteView({
+        zoom: config.zoom,
+        panX: remoteStep(config.panX, framing.dx * PAN_STEP, -1, 1),
+        panY: remoteStep(config.panY, framing.dy * PAN_STEP, -1, 1),
+      }, repeat);
+      showRemotePad(framing.dx ? (framing.dx < 0 ? 'left' : 'right') : (framing.dy < 0 ? 'up' : 'down'));
+      return;
+    case 'toggle-pan':
+      if (!repeat) setRemotePanMode(!remotePanMode);
+      showRemotePad('ok');
+      return;
+    case 'seek':
+    case 'navigate':
+      if (framing.kind === 'seek' && showingVideo) seekVideoStep(framing.direction);
+      else if (!repeat) {
+        if (framing.direction < 0) goPrevious();
+        else goNext();
+      }
+      showRemotePad(framing.direction < 0 ? 'left' : 'right');
+      return;
+  }
+
+  switch (action) {
+    case 'next': case 'previous':
+      if (!repeat) sendControl({ type: action });
+      showRemotePad(action === 'next' ? 'right' : 'left');
+      return;
+    case 'reset-view':
+      resetZoomPan();
+      break;
+    case 'select': case 'play-pause':
+      if (!repeat && !openOnly) togglePause();
+      break;
+    case 'play':
+      if (paused) sendControl({ type: 'resume' });
+      break;
+    case 'pause': case 'stop':
+      if (!paused) sendControl({ type: 'pause' });
+      break;
+    default:
+      return;
+  }
+  showRemotePad('ok');
 }
 
 function setPublicControlDisabled(selector: string, disabled: boolean): void {
@@ -2083,6 +2148,10 @@ wireMediaGestures();
 window.addEventListener('pointerdown', unlockTvAudioFromUserGesture, { capture: true, passive: true });
 window.addEventListener('touchstart', unlockTvAudioFromUserGesture, { capture: true, passive: true });
 window.addEventListener('keydown', unlockTvAudioFromUserGesture, { capture: true });
-initCastReceiver(video, sendControl);
+initCastReceiver(video, message => {
+  sendControl(message);
+  if (message.type === 'next' || message.type === 'previous') showRemotePad(message.type === 'next' ? 'right' : 'left');
+  if (message.type === 'pause' || message.type === 'resume') showRemotePad('ok');
+});
 initVideoDiagnostics();
 connect();

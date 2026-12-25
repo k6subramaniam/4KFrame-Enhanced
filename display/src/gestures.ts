@@ -79,7 +79,7 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
 
   const isControl = (ev: Event): boolean =>
     ev.target instanceof Element
-    && ev.target.closest('#public-controls, [data-control], [data-quick-action], button, a, input, select, label') !== null;
+    && ev.target.closest('#public-controls, #remote-pad, [data-control], [data-quick-action], button, a, input, select, label') !== null;
 
   const pointerPair = (): [PointerPoint, PointerPoint] | null => {
     if (pointers.size < 2) return null;
