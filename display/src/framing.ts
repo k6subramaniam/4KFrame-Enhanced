@@ -61,11 +61,11 @@ export function zoomedKeyAction(
   return { kind: 'default' };
 }
 
-export function framingBadge(zoom: number, panMode: boolean): string {
+export function framingBadge(zoom: number, panMode: boolean, holdToPan = false): string {
   const percent = Math.round(zoom * 100) + '%';
   if (zoom <= 1.001) return 'Zoom ' + percent;
   return panMode ? 'Pan ' + percent + ' · ↑ ↓ ← → move · OK to finish'
-    : 'Zoom ' + percent + ' · ← → skip · OK to pan';
+    : 'Zoom ' + percent + ' · ← → skip · ' + (holdToPan ? 'Hold OK to pan' : 'OK to pan');
 }
 
 /** Keep successive remote taps responsive even when the server is still
