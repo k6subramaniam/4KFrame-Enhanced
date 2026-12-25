@@ -11,8 +11,9 @@ export const ringMediaActions = {
 
 type Source = 'key' | 'session';
 type Button = 'up' | 'down' | 'left' | 'right' | 'centre';
+const PAIR_MS = 250;
 
-function buttonFor(action: RemoteAction): Button | undefined {
+export function buttonFor(action: RemoteAction): Button | undefined {
   switch (action) {
     case 'up': case 'zoom-in': return 'up';
     case 'down': case 'zoom-out': return 'down';
@@ -26,6 +27,28 @@ function buttonFor(action: RemoteAction): Button | undefined {
  * order. A second physical tap from the same source is always accepted. */
 export class RemoteDeliveries {
   private pending = new Map<Button, { source: Source; at: number }>();
+  private deferred?: { timer: number; run: () => void };
+
+  // Android may report Pause just before sending the centre keydown. Give
+  // that key a chance to start a hold before committing a session-only tap.
+  deferCentre(run: () => void): void {
+    this.deferred = { timer: window.setTimeout(() => this.flushCentre(), PAIR_MS), run };
+  }
+
+  cancelCentre(): void {
+    if (!this.deferred) return;
+    window.clearTimeout(this.deferred.timer);
+    this.deferred = undefined;
+    this.pending.delete('centre');
+  }
+
+  flushCentre(): void {
+    if (!this.deferred) return;
+    const { run, timer } = this.deferred;
+    window.clearTimeout(timer);
+    this.deferred = undefined;
+    run();
+  }
 
   release(action: RemoteAction, now: number): void {
     const button = buttonFor(action);
@@ -36,9 +59,16 @@ export class RemoteDeliveries {
 
   duplicate(action: RemoteAction, source: Source, now: number): boolean {
     const button = buttonFor(action);
+    if (source === 'key' && button === 'centre' && this.deferred) {
+      // Already paired. Handle the physical tap or hold and leave the next
+      // Media Session press eligible, even if it follows immediately.
+      this.cancelCentre();
+      return false;
+    }
+    this.flushCentre();
     if (!button) return false;
     const prev = this.pending.get(button);
-    if (prev && prev.source !== source && now - prev.at < 250) {
+    if (prev && prev.source !== source && now - prev.at < PAIR_MS) {
       this.pending.delete(button);
       return true;
     }

@@ -192,8 +192,9 @@ pick items in Google's UI, and they're imported onto the frame.
 When the display is open in an authenticated TV browser (or in private LAN mode with
 `FRAME_ADMIN_PASSWORD` unset), use the directional pad on the player.
 
-**Samsung remote with the Browser app on Chromecast** — operate the physical
-ring directly. Each press works whether the wheel is visible or hidden.
+**Samsung remote with the Browser app on Chromecast** — a press on the ring
+or Play/Pause performs the action and brings up the compact playback bar.
+The bar fades after a few seconds. You can keep using the ring while it's visible.
 
 | Physical button | During playback | In Pan mode |
 | --- | --- | --- |
@@ -201,7 +202,7 @@ ring directly. Each press works whether the wheel is visible or hidden.
 | **Up / Down** | Zoom in / out by 10 percentage points (100% to 300%) | Move up / down |
 | **Tap centre** | Pause or resume at any zoom | Finish panning |
 | **Hold centre for 0.6 s** | Enter Pan when zoomed | Finish panning |
-| **Back / Return** | Open the controls | Finish panning |
+| **Back / Return** | Focus the controls for menu navigation | Finish panning |
 
 The separate Play/Pause button also operates playback when the TV forwards it.
 Some remotes send centre and Play/Pause as the same key. The player handles the
@@ -217,9 +218,9 @@ anywhere on the picture as centre. It replaces touch gestures and pointer select
 on the wheel. Return to `/` for normal mouse operation. The player can only react
 to events delivered by the TV and Browser.
 
-The wheel appears automatically for 7.6 seconds on Chromecast Browser. **Keep open**
-pins it on this device. Select it again for auto-hide. The URL `/?pad=always`
-keeps it visible. These display options are independent of the physical keys.
+To use the optional circular controls, click the picture when the bar is hidden
+or open `/?pad=1`. **Keep open** pins the wheel on this device. Select it again
+and open `/` to return to the compact bar. The URL `/?pad=always` keeps the wheel visible.
 
 On a Samsung TV running the player directly, the dedicated **⏯** button opens
 the hidden wheel during playback. Press again to pause. At 100% OK toggles playback,

@@ -9,6 +9,7 @@ test('actual player handler zooms for TV media-key aliases and preserves desktop
   await withFixtureServer(4184, async (origin) => {
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=samsung');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=chromecast');
+    await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=chromecast&pad=1');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=forced&dpad=media');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=desktop');
     await assertBrowserFixture(origin + '/tests/remote-zoom-aliases.browser.html?profile=ring&remote=ring');
