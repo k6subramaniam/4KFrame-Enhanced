@@ -195,6 +195,27 @@
           checkSeek(() => press('MediaFastForward', 417), 55);
           checkSeek(() => press('MediaRewind', 412), 45);
         }
+        // Rapid taps must accumulate without waiting for the server. Enter Pan
+        // immediately, then leave it without disturbing playback or the crop.
+        const mediaDpad = new URLSearchParams(location.search).get('dpad') === 'media';
+        const ok = () => mediaDpad ? press('MediaPlayPause', 179) : press('Enter', 13);
+        const right = () => mediaDpad ? press('MediaFastForward', 228) : press('ArrowRight', 39);
+        const up = () => mediaDpad ? press('MediaTrackPrevious', 177) : press('ArrowUp', 38);
+        const start = sent.length;
+        up();
+        up();
+        ok();
+        right();
+        up();
+        ok();
+        const changes = sent.slice(start).filter(m => m.type !== 'playbackState');
+        const crop = changes.at(-1)?.patch;
+        if (changes.length !== 4 || changes.some(m => m.type !== 'publicConfig')
+            || crop.zoom !== 1.2 || crop.panX !== 0.1 || crop.panY !== -0.1 || video.currentTime !== 45) {
+          throw new Error('Unexpected framing during video playback: ' + JSON.stringify(changes));
+        }
+        checkSkip('next', right);
+        checkSkip('previous', () => press('ArrowLeft', 37));
         emit({ type: 'paused', paused: true });
         checkSkip('next', () => press('ArrowRight', 39));
         if (video.autoplay) throw new Error('A paused skip would start the next video');

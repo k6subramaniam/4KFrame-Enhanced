@@ -54,15 +54,17 @@ test('standard Chromium/Android media keyCodes resolve when key is empty', () =>
   assert.deepEqual(Object.keys(STANDARD_MEDIA_KEY_CODES).map(Number).sort(), [176, 177, 178, 179]);
 });
 
-test('standard media keyCodes change items on the player and are not Samsung evidence', () => {
-  // Desktop keyboards send the same numbers, so they must not switch on the Samsung
-  // zoom profile, and next/previous must stay next/previous even when it is on.
+test('standard media keyCodes preserve desktop navigation but honor an already-identified Samsung profile', () => {
+  // These codes alone are not Samsung evidence. Once the platform is positively
+  // identified, numeric aliases must behave identically to their named buttons.
   for (const keyCode of [176, 177, 178, 179]) {
     assert.equal(isSamsungRemoteSignal({ keyCode }), false, `keyCode ${keyCode}`);
   }
+  assert.equal(playerRemoteAction({ keyCode: 176 }, false), 'next');
+  assert.equal(playerRemoteAction({ keyCode: 177 }, false), 'previous');
+  assert.equal(playerRemoteAction({ keyCode: 176 }, true), 'zoom-in');
+  assert.equal(playerRemoteAction({ keyCode: 177 }, true), 'zoom-out');
   for (const samsung of [false, true]) {
-    assert.equal(playerRemoteAction({ keyCode: 176 }, samsung), 'next');
-    assert.equal(playerRemoteAction({ keyCode: 177 }, samsung), 'previous');
     assert.equal(playerRemoteAction({ keyCode: 179 }, samsung), 'play-pause');
     assert.equal(playerRemoteAction({ keyCode: 178 }, samsung), 'stop');
   }
@@ -113,11 +115,8 @@ test('standard key names still resolve, so desktop and Chromecast are unaffected
 });
 
 test('key beats code beats keyCode', () => {
-  // Typing 'n' means next whatever physical key produced it...
   assert.equal(remoteAction({ key: 'n', code: 'KeyN', keyCode: 78 }), 'next');
-  // ...and `code` is consulted only when `key` says nothing useful.
   assert.equal(remoteAction({ key: 'Unidentified', code: 'MediaPlayPause' }), 'play-pause');
-  // A numeric code must not override a name that already resolved.
   assert.equal(remoteAction({ key: 'ArrowUp', keyCode: 428 }), 'up');
 });
 
@@ -138,15 +137,11 @@ test('registerTizenMediaKeys claims every media key, and is a no-op off Tizen', 
   const scope = { tizen: { tvinputdevice: { registerKey: (name) => registered.push(name) } } };
   assert.deepEqual(registerTizenMediaKeys(scope), [...TIZEN_REGISTERED_KEYS]);
   assert.deepEqual(registered, [...TIZEN_REGISTERED_KEYS]);
-
-  // A plain browser (including Samsung's own) exposes no tizen object at all.
   assert.deepEqual(registerTizenMediaKeys({}), []);
   assert.deepEqual(registerTizenMediaKeys({ tizen: {} }), []);
 });
 
 test('one unsupported key name does not cost us the rest', () => {
-  // Older TVs reject names they do not know, and an app missing the tv.inputdevice
-  // privilege throws on all of them — neither may take down startup.
   const scope = {
     tizen: {
       tvinputdevice: {
@@ -160,7 +155,6 @@ test('one unsupported key name does not cost us the rest', () => {
   assert.equal(got.includes('MediaPlayPause'), true);
   assert.equal(got.includes('ChannelUp'), false);
   assert.equal(got.length, TIZEN_REGISTERED_KEYS.length - 2);
-
   const allThrow = { tizen: { tvinputdevice: { registerKey: () => { throw new Error('no privilege'); } } } };
   assert.deepEqual(registerTizenMediaKeys(allThrow), []);
 });
@@ -251,7 +245,6 @@ test('vertical playback arrows zoom on the very first press, with no Samsung evi
 });
 
 test('a TV whose D-pad arrives as media keys zooms with ▲ and ▼ and still changes items with ◀ ▶', () => {
-  // Exactly what the user's Chromecast reported in the ?debug=1 panel on Dec 13 2026.
   const up = { key: 'MediaTrackPrevious', keyCode: 177 };
   const down = { key: 'MediaTrackNext', keyCode: 176 };
   const left = { key: 'MediaRewind', keyCode: 227 };
@@ -266,7 +259,6 @@ test('a TV whose D-pad arrives as media keys zooms with ▲ and ▼ and still ch
   assert.equal(playerRemoteAction(left, false, false, true), 'seek-back');
   assert.equal(playerRemoteAction(right, false, false, true), 'seek-forward');
   assert.equal(playerRemoteAction(ok, false, false, true), 'play-pause');
-  // Anywhere else these are real media keys and keep skipping, even with a TV remote seen.
   assert.equal(playerRemoteAction(up, false), 'previous');
   assert.equal(playerRemoteAction(down, false), 'next');
 });
@@ -279,4 +271,41 @@ test('only a Chromecast, or an explicit ?dpad=media, treats media keys as the D-
   assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 SamsungBrowser/3.0'), false);
   assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (Windows NT 10.0)', '?dpad=media'), true);
   assert.equal(isMediaKeyDpadDevice('Mozilla/5.0 (Windows NT 10.0)', '?debug=1'), false);
+});
+
+test('TV track aliases agree for names, codes, numeric-only events and keyCode zero', () => {
+  const next = [{ keyCode: 176 }, { key: 'Unidentified', keyCode: 176 }, { key: 'MediaTrackNext', keyCode: 0 }, { code: 'MediaTrackNext' }, { key: 'XF86AudioNext' }];
+  const previous = [{ keyCode: 177 }, { key: 'Unidentified', keyCode: 177 }, { key: 'MediaTrackPrevious', keyCode: 0 }, { code: 'MediaTrackPrevious' }, { key: 'XF86AudioPrev' }];
+  for (const menu of [false, true]) {
+    for (const [events, action] of [[next, 'next'], [previous, 'previous']]) {
+      for (const event of events) {
+        assert.equal(playerRemoteAction(event, false, menu), action, 'desktop ' + JSON.stringify(event));
+        assert.equal(playerRemoteAction(event, true, menu), action === 'next' ? 'zoom-in' : 'zoom-out', 'Samsung ' + JSON.stringify(event));
+        for (const samsung of [false, true]) {
+          assert.equal(playerRemoteAction(event, samsung, menu, true), action === 'previous' ? 'zoom-in' : 'zoom-out', 'media D-pad ' + JSON.stringify(event));
+        }
+        assert.equal(isSamsungRemoteSignal(event), false, 'generic aliases must not identify Samsung');
+      }
+    }
+  }
+});
+
+test('physical arrow codes win over media labels, including menu focus and TV profiles', () => {
+  for (const samsung of [false, true]) {
+    for (const mediaDpad of [false, true]) {
+      for (const menu of [false, true]) {
+        assert.equal(playerRemoteAction({ key: 'MediaTrackPrevious', keyCode: 37 }, samsung, menu, mediaDpad), 'left');
+        assert.equal(playerRemoteAction({ key: 'MediaTrackNext', keyCode: 39 }, samsung, menu, mediaDpad), 'right');
+        assert.equal(playerRemoteAction({ key: 'MediaTrackPrevious', keyCode: 38 }, samsung, menu, mediaDpad), menu ? 'up' : 'zoom-in');
+        assert.equal(playerRemoteAction({ key: 'MediaTrackNext', keyCode: 40 }, samsung, menu, mediaDpad), menu ? 'down' : 'zoom-out');
+      }
+    }
+  }
+});
+
+test('Samsung centre aliases stay distinct from the dedicated playback button', () => {
+  for (const key of ['Enter', 'OK', 'Select', 'NumpadEnter']) {
+    assert.equal(playerRemoteAction({ key }, true), 'select');
+    assert.equal(playerRemoteAction({ key, keyCode: 10252 }, true), 'play-pause');
+  }
 });

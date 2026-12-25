@@ -10,6 +10,7 @@
       <div id="caption"></div>
       <div id="qr"><img alt=""></div>
       <div id="status"></div>
+      <div id="zoom-badge" class="hidden"></div>
       <section id="public-controls">
         <nav id="public-bottom-controller"></nav>
         <button id="public-controls-toggle" type="button">Controls</button>
@@ -106,8 +107,8 @@
           const firstZoomCommands = sent.slice(freshZoomStart).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
           assert(firstZoomCommands.length === 2
             && firstZoomCommands.every((message) => message.type === 'publicConfig')
-            && Math.abs(firstZoomCommands[0].patch.zoom - 1.6) < 0.0001
-            && Math.abs(firstZoomCommands[1].patch.zoom - 1.2) < 0.0001
+            && Math.abs(firstZoomCommands[0].patch.zoom - 1.5) < 0.0001
+            && Math.abs(firstZoomCommands[1].patch.zoom - 1.4) < 0.0001
             && hidden(), 'First Up/Down must zoom without device detection: ' + JSON.stringify(firstZoomCommands));
 
           // A generic-UA TV must not remap dedicated desktop skip keys until a
@@ -128,8 +129,8 @@
             const skipCommands = sent.slice(start).filter((message) => ['publicConfig', 'next', 'previous'].includes(message.type));
             assert(skipCommands.length === 2
               && skipCommands.every((message) => message.type === 'publicConfig')
-              && Math.abs(skipCommands[0].patch.zoom - 1.6) < 0.0001
-              && Math.abs(skipCommands[1].patch.zoom - 1.2) < 0.0001
+              && Math.abs(skipCommands[0].patch.zoom - 1.5) < 0.0001
+              && Math.abs(skipCommands[1].patch.zoom - 1.4) < 0.0001
               && hidden(), 'Explicit Samsung URL must map standard skip events before any Tizen evidence');
           }
           // Test arrows BEFORE a distinctive TV key identifies a desktop-UA TV.
@@ -147,7 +148,24 @@
           assert(sent.some((message) => message.type === 'pause'), 'Play/pause command was lost');
           assert(sent.some((message) => message.type === 'next'), 'Next command was lost');
           assert(sent.some((message) => message.type === 'previous'), 'Previous command was lost');
-          assert(sent.some((message) => message.type === 'publicConfig' && 'panX' in message.patch), 'Pan command was lost');
+          // Enter above opted into Pan. Its auto-repeat must not toggle us back out.
+          const badge = document.getElementById('zoom-badge');
+          const beforePan = sent.length;
+          press('Enter', 13, window, true);
+          press('ArrowRight', 39);
+          press('ArrowUp', 38);
+          assert(badge.classList.contains('panning') && !badge.classList.contains('hidden'), 'Pan indicator is missing');
+          const pan = sent.slice(beforePan);
+          assert(pan.length === 2 && pan.every(m => m.type === 'publicConfig')
+            && pan[0].patch.panX === 0.3 && pan[1].patch.panX === 0.3 && pan[1].patch.panY === -0.4,
+            'Both pan steps must apply without a server echo: ' + JSON.stringify(pan));
+          press('Unidentified', 10009);
+          assert(hidden() && !badge.classList.contains('panning'), 'Return should leave pan without opening controls');
+          const beforeSkip = sent.length;
+          press('ArrowRight', 39);
+          press('ArrowRight', 39, window, true);
+          press('ArrowLeft', 37);
+          assert(sent.slice(beforeSkip).map(m => m.type).join(',') === 'next,previous', 'Left/right must skip once while zoomed');
 
           fakeSocket.onmessage?.({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, zoom: 1, panX: 0, panY: 0 } }) });
           const countType = (type) => sent.filter((message) => message.type === type).length;
@@ -196,14 +214,14 @@
             }
           };
           for (const [key, code, initial, expected] of [
-            ['Unidentified', 10233, 1, 1.2],
-            ['Unidentified', 10232, 1.2, 1],
-            ['MediaTrackNext', undefined, 1.4, 1.6],
-            ['MediaTrackPrevious', undefined, 1.4, 1.2],
-            ['ArrowUp', 38, 1.6, 1.8],
-            ['ArrowDown', 40, 1.8, 1.6],
-            ['PageUp', 33, 1.4, 1.6],
-            ['PageDown', 34, 1.4, 1.2],
+            ['Unidentified', 10233, 1, 1.1],
+            ['Unidentified', 10232, 1.1, 1],
+            ['MediaTrackNext', undefined, 1.4, 1.5],
+            ['MediaTrackPrevious', undefined, 1.4, 1.3],
+            ['ArrowUp', 38, 1.6, 1.7],
+            ['ArrowDown', 40, 1.8, 1.7],
+            ['PageUp', 33, 1.4, 1.5],
+            ['PageDown', 34, 1.4, 1.3],
             ['ArrowUp', 38, 2.9, 3],
             ['ArrowDown', 40, 1, 1],
           ]) assertZoomPress(key, code, initial, expected);
@@ -233,7 +251,7 @@
 
           press('BrowserBack');
           assert(!hidden(), 'Named Back key must also reopen controls');
-          assertZoomPress('Unidentified', 10233, 1.4, 1.6, toggle);
+          assertZoomPress('Unidentified', 10233, 1.4, 1.5, toggle);
           press('BrowserBack');
           assert(!hidden(), 'Return must reopen the menu after zoom');
           const nextCount = countType('next');
@@ -310,7 +328,7 @@
         const desktopCommands = sent.slice(desktopStart).filter((message) => ['pause', 'next', 'previous', 'publicConfig'].includes(message.type));
         const desktopPassed = JSON.stringify(desktopCommands.map((message) => message.type))
           === JSON.stringify(['next', 'previous', 'pause', 'next', 'previous', 'publicConfig', 'publicConfig'])
-          && Math.abs(desktopCommands[5]?.patch?.zoom - 1.2) < 0.0001
+          && Math.abs(desktopCommands[5]?.patch?.zoom - 1.1) < 0.0001
           && desktopCommands[6]?.patch?.zoom === 1;
         const passed = quickActionsPassed && desktopPassed;
         document.getElementById('result').textContent = JSON.stringify({ passed, quickActionsPassed, desktopPassed, desktopCommands, sent, countBeforeUnknown, collapsed, expanded });
