@@ -34,6 +34,7 @@
     <pre id="result"></pre>
     <script type="module">
       import { defaultConfig } from '@4kframe/shared';
+      import { controlIdleTimeouts } from '/src/controlIdle.ts';
 
       const remoteTestMode = new URLSearchParams(location.search).get('samsungRemoteTest');
       const samsungRemoteTest = remoteTestMode !== null;
@@ -80,7 +81,32 @@
         await import('/src/main.ts');
         await new Promise((resolve) => setTimeout(resolve, 50));
 
-        if (samsungRemoteTest) {
+        if (new URLSearchParams(location.search).has('settingsTest')) {
+          const panel = document.getElementById('public-control-panel');
+          const controller = document.getElementById('public-bottom-controller');
+          document.getElementById('public-controls-toggle').click();
+          const orientation = '#public-settings [data-panel-id="screen-orientation"]';
+          const disclosure = document.querySelector(orientation + ' .panel-toggle');
+          if (disclosure.getAttribute('aria-expanded') !== 'true') disclosure.click();
+          const selector = orientation + ' [data-group="screenRotation"] [data-value="90"]';
+          const rotate = document.querySelector(selector);
+          rotate.focus();
+          rotate.click();
+          const changes = sent.filter(message => message.type === 'publicConfig');
+          if (changes.length !== 1 || changes[0].patch.screenRotation !== 90) {
+            throw new Error('Expected one numeric 90-degree rotation patch, got ' + JSON.stringify(changes));
+          }
+
+          // The server echoes config, and the settings renderer replaces the buttons.
+          fakeSocket.onmessage({ data: JSON.stringify({ type: 'config', config: { ...initialConfig, screenRotation: 90 } }) });
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          if (document.activeElement !== document.querySelector(selector)) throw new Error('Rotation lost focus after config echo');
+          await new Promise(resolve => setTimeout(resolve, controlIdleTimeouts(navigator.userAgent).hideMs + 250));
+          if (controller.classList.contains('is-hidden') || panel.hidden || document.activeElement !== document.querySelector(selector)) {
+            throw new Error('The playback idle timer dismissed active settings or moved focus');
+          }
+          document.title = 'PASS';
+        } else if (samsungRemoteTest) {
           const controller = document.getElementById('public-bottom-controller');
           const hidden = () => controller.classList.contains('is-hidden');
           const assert = (value, message) => { if (!value) throw new Error(message); };
