@@ -25,7 +25,7 @@
         document.head.append(node);
         if (loaded) await loaded;
       }
-      document.body.prepend(markup.querySelector('#app'));
+      document.body.prepend(markup.querySelector('#display-login'), markup.querySelector('#app'));
       Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14; Chromecast; wv)' });
       Object.defineProperty(navigator, 'mediaSession', { value: {
         setActionHandler(name, handler) { session[name] = handler; },
@@ -34,6 +34,7 @@
         static OPEN = 1;
         readyState = 1;
         constructor() {
+          globalThis.testSocket = this;
           queueMicrotask(() => {
             this.onopen();
             this.emit({ type: 'config', config });
@@ -117,6 +118,12 @@
       press(right, true);
       assert(sent.filter(command => command === 'next').length === 1, 'Holding skip must not skip multiple videos');
       assert(el('remote-pad').hidden && !el('public-bottom-controller').inert, 'Compact style must be restored');
+      testSocket.onclose({ code: 1008, reason: 'authentication required' });
+      assert(active() === 'display-login-link' && el('app').hidden, 'Auth failures should offer a focused sign-in link');
+      let login = false;
+      el('display-login-link').onclick = event => { event.preventDefault(); login = true; };
+      press(centre);
+      assert(login, 'The centre key must open sign-in even on Chromecast');
       document.title = 'PASS';
     } catch (error) {
       el('result').textContent = String(error?.stack ?? error);

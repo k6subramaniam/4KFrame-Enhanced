@@ -199,8 +199,11 @@ pick items in Google's UI, and they're imported onto the frame.
 - Back up the complete data volume, including `photos/`, `originals/`, `playlists.json` and `optimization.json`. The metadata export alone does not include the playback assets, originals, playlist definitions or optimization preferences.
 
 ### TV remote / keyboard control
-When the display is open in an authenticated TV browser (or in private LAN mode with
-`FRAME_ADMIN_PASSWORD` unset), use the directional pad on the player.
+On a protected frame, sign in on the TV itself. If your session expires, the
+player focuses **Sign in and return to playback**. Press centre and complete
+sign-in on the same trusted browser. This uses the existing admin session,
+so use a trusted device. Playback then resumes with the same remote options.
+A temporary network outage still reconnects automatically.
 
 **Samsung remote with the Browser app on Chromecast** — a press on the ring
 or Play/Pause performs the action and brings up the compact playback bar.

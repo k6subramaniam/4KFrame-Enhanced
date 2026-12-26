@@ -2446,6 +2446,38 @@ function updateControlStates(): void {
   syncPublicControls();
 }
 
+const displayLogin = document.getElementById('display-login');
+const loginLink = document.getElementById('display-login-link') as HTMLAnchorElement | null;
+
+function promptDisplaySignIn(): void {
+  if (!displayLogin || !loginLink) return;
+  cancelRemoteGesture();
+  video.pause();
+  liveCastVideo?.pause();
+  app.hidden = true;
+  displayLogin.hidden = false;
+  const keep = new URLSearchParams('display=1');
+  const options = new URLSearchParams(location.search);
+  for (const key of ['remote', 'pad', 'dpad', 'controls']) {
+    if (options.has(key)) keep.set(key, options.get(key)!);
+  }
+  loginLink.href = '/admin/?' + keep;
+  loginLink.focus();
+}
+
+// Give the sign-in link priority over playback keys while the session is locked.
+for (const type of ['keydown', 'keyup'] as const) {
+  window.addEventListener(type, e => {
+    if (!displayLogin || displayLogin.hidden) return;
+    e.stopImmediatePropagation();
+    const action = playerRemoteAction(e, samsungRemoteDetected, false, mediaKeyDpad);
+    if (action === 'select' || action === 'play-pause' || e.key === 'Enter') {
+      e.preventDefault();
+      if (type === 'keydown' && !e.repeat) loginLink?.click();
+    }
+  }, true);
+}
+
 function connect(): void {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -2474,12 +2506,17 @@ function connect(): void {
   ws.onmessage = (ev) => {
     try { handleEvent(JSON.parse(ev.data) as FrameEvent); } catch { /* ignore */ }
   };
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     window.clearInterval(displayHeartbeatTimer);
     pendingFraming.clear();
     setRemotePanMode(false);
     if (socket === ws) socket = null;
     syncEmptyFrame();
+    if (event?.code === 1008 && displayLogin && loginLink) {
+      // A missing/expired sign-in cannot be repaired by an endless socket retry.
+      promptDisplaySignIn();
+      return;
+    }
     setStatus('Reconnecting…');
     // Controls send over this socket, so leaving them enabled while it's down means
     // presses silently do nothing.

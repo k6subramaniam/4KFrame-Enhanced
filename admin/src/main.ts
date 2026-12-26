@@ -2537,6 +2537,32 @@ async function start(): Promise<void> {
   }
 }
 
+// Display login always returns to the local player. Preserve only its remote options.
+// Google signs in via an intermediate redirect, so remember the choice for this tab.
+const displayReturnKey = '4kframe.displayLogin';
+function displayDestination(): string | undefined {
+  const query = new URLSearchParams(location.search);
+  if (query.get('display') !== '1') {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(displayReturnKey) ?? 'null');
+      if (!pending || Date.now() >= pending.expires) return;
+      for (const [key, value] of new URLSearchParams(pending.options)) query.set(key, value);
+    } catch { return; }
+  }
+  const options = new URLSearchParams();
+  for (const key of ['remote', 'pad', 'dpad', 'controls']) {
+    if (query.has(key)) options.set(key, query.get(key)!);
+  }
+  return options.toString() ? '/?' + options : '/';
+}
+function returnToDisplay(): boolean {
+  const destination = displayDestination();
+  if (!destination) return false;
+  try { sessionStorage.removeItem(displayReturnKey); } catch { /* Optional storage. */ }
+  location.replace(destination);
+  return true;
+}
+
 function showLogin(auth: AuthState): void {
   const overlay = document.getElementById('login') as HTMLElement;
   const form = document.getElementById('login-form') as HTMLFormElement;
@@ -2558,11 +2584,25 @@ function showLogin(auth: AuthState): void {
   else if (oauthError === 'login') err.textContent = 'Google sign-in failed — please try again.';
 
   overlay.classList.remove('hidden');
+  const destination = displayDestination();
+  if (destination) {
+    form.querySelector('h2')!.textContent = 'Sign in to 4KFrame';
+    if (submit) submit.textContent = 'Return to playback';
+    google?.addEventListener('click', () => {
+      try {
+        sessionStorage.setItem(displayReturnKey, JSON.stringify({
+          expires: Date.now() + 600_000, options: destination.slice(2),
+        }));
+      } catch { /* The user can return to the player manually. */ }
+    });
+  }
   if (methods.password) pw.focus();
+  else if (methods.google) google?.focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     err.textContent = '';
     if (await login(pw.value)) {
+      if (returnToDisplay()) return;
       overlay.classList.add('hidden');
       wireLogout(true);
       await start();
@@ -2593,6 +2633,7 @@ async function init(): Promise<void> {
     showLogin(auth);
     return;
   }
+  if (returnToDisplay()) return;
   wireLogout(auth.required && auth.authed);
   await start();
 }
