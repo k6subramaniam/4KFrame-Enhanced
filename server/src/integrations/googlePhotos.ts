@@ -25,7 +25,7 @@ import {
 } from '../store.js';
 import { ingestImage } from '../media/images.js';
 import { ingestVideo } from '../media/video.js';
-import { enqueueTranscode } from '../media/transcode.js';
+import { processUpload } from '../media/transcode.js';
 import { enqueueFaceDetection } from '../media/faceJob.js';
 import { hub } from '../hub.js';
 import { refresh } from '../slideshow.js';
@@ -229,7 +229,7 @@ async function importPicked(m: PickedMediaItem): Promise<void> {
     storageLocation: 'Frame storage',
   });
   await addItem(item);
-  enqueueTranscode(item);
+  await processUpload(item);
   enqueueFaceDetection(item);
 }
 

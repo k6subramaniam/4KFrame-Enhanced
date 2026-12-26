@@ -263,11 +263,11 @@ header button { min-height:44px; font-size:.88rem; font-weight:600; padding:.5re
 .remote-zoom-keys button small { font:600 .68rem/1.1 system-ui,sans-serif; }
 .remote-pan-keys { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(3,44px); gap:.25rem; }
 .remote-pan-keys button { font-size:1.25rem; font-weight:650; }
-.remote-pan-keys [data-remote-crop-action="zoom-in"] { grid-area:1/2; }
+.remote-pan-keys [data-remote-crop-action="pan-up"] { grid-area:1/2; }
 .remote-pan-keys [data-remote-crop-action="pan-left"] { grid-area:2/1; }
 .remote-pan-center { grid-area:2/2; }
 .remote-pan-keys [data-remote-crop-action="pan-right"] { grid-area:2/3; }
-.remote-pan-keys [data-remote-crop-action="zoom-out"] { grid-area:3/2; }
+.remote-pan-keys [data-remote-crop-action="pan-down"] { grid-area:3/2; }
 #remote-framing button:disabled { opacity:.4; cursor:not-allowed; }
 #remote-framing button:focus-visible,#remote-now-playing:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 #remote-framing-status { margin-top:.45rem; font-size:.67rem; line-height:1.4; }

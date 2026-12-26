@@ -20,6 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { aspectRatio, playableFavorites, type MediaItem, type PlaybackOrder, type PlaybackQueue } from '@4kframe/shared';
 import { ShuffleRotation, shuffled } from './shuffle.js';
+import { clearDisplayPlayback } from './displayPlayback.js';
 import { getConfig, listItems, getItem } from './store.js';
 import { hub } from './hub.js';
 
@@ -139,23 +140,69 @@ function durationMs(items: MediaItem[]): number {
   if (cfg.photoPeriod <= 0) return 0; // paused
   const base = cfg.photoPeriod * 1000;
   const video = items.find((i) => i.kind === 'video');
-  if (video?.durationSec) return Math.max(base, video.durationSec * 1000);
+  if (video?.durationSec) {
+    const nominal = video.durationSec / cfg.videoPlaybackRate * 1000;
+    return cfg.videoLoop ? Math.max(base, nominal) : nominal;
+  }
   return base;
+}
+
+let videoClock: { time: number; duration: number; observed: number; advanced: number } | undefined;
+let videoStartedAt = 0;
+let suspendedAt: number | undefined;
+function updateSuspension(): void {
+  const now = Date.now();
+  if (paused || holding) suspendedAt ??= now;
+  else if (suspendedAt !== undefined) {
+    videoStartedAt += Math.max(0, now - suspendedAt);
+    suspendedAt = undefined;
+  }
+  if (videoClock) videoClock.observed = now;
+}
+
+function armTimer(ms: number): void {
+  clearTimer();
+  const delay = Math.max(1, Math.min(ms, 2_147_483_647));
+  dueAt = Date.now() + delay;
+  timer = setTimeout(() => advance(1, false), delay);
+}
+
+/** Receiver reports account for buffering, seeking and rate changes. A stopped
+ * receiver must not keep the slideshow stuck forever. Pause, Hold and manual
+ * progression always take precedence. A short looping clip may fill the photo interval. */
+export function syncVideoClock(time: number, duration: number): void {
+  if (current[0]?.kind !== 'video' || duration <= 0 || duration > 604800 || time > duration + 1) return;
+  const now = Date.now();
+  const previous = videoClock;
+  const advanced = !previous || previous.time !== time || paused || holding ? now : previous.advanced;
+  if (now - advanced > 30000) return;
+  videoClock = { time, duration, observed: now, advanced };
+  schedule();
 }
 
 function schedule(): void {
   clearTimer();
-  if (paused || holding) return; // hold on the current item
-  const ms = durationMs(current);
-  if (ms <= 0) return; // paused via photoPeriod = 0
-  dueAt = Date.now() + ms;
-  timer = setTimeout(() => advance(1, false), ms);
+  if (paused || holding || !current.length) return;
+  let ms = durationMs(current);
+  if (ms <= 0) return;
+  if (current[0]?.kind === 'video' && videoClock) {
+    const cfg = getConfig();
+    const elapsed = Math.max(0, Date.now() - videoClock.observed);
+    const remaining = (videoClock.duration - videoClock.time) / cfg.videoPlaybackRate * 1000;
+    // Give a stalled decoder a chance to report progress before the fallback.
+    ms = remaining <= 0 ? 1 : remaining - elapsed + (cfg.videoLoop ? 0 : 350);
+    if (cfg.videoLoop && videoClock.duration / cfg.videoPlaybackRate < cfg.photoPeriod) {
+      ms = videoStartedAt + cfg.photoPeriod * 1000 - Date.now();
+    }
+  }
+  armTimer(ms);
 }
 
 /** Pause/resume automatic progression (manual next/previous still work). */
 export function setPaused(value: boolean): void {
   if (paused === value) return;
   paused = value;
+  updateSuspension();
   if (paused) {
     clearTimer();
   } else {
@@ -168,6 +215,7 @@ export function setPaused(value: boolean): void {
 export function setHold(value: boolean): void {
   if (holding === value) return;
   holding = value;
+  updateSuspension();
   if (holding) {
     clearTimer();
   } else {
@@ -187,6 +235,10 @@ export function isHolding(): boolean {
 function show(interactive: boolean): void {
   queuePreview = undefined;
   presentationId = randomUUID();
+  clearDisplayPlayback();
+  videoClock = undefined;
+  videoStartedAt = Date.now();
+  suspendedAt = paused || holding ? videoStartedAt : undefined;
   hub.emitEvent({ type: 'show', items: current, interactive, presentationId });
   schedule();
 }

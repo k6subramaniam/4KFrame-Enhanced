@@ -2,10 +2,10 @@
 export type PadKey = 'up' | 'down' | 'left' | 'right' | 'ok';
 
 const playback = {
-  up: ['Zoom +', 'M5 5l11 7-11 7z M19 5v14'],
-  down: ['Zoom −', 'M19 5L8 12l11 7z M5 5v14'],
-  left: ['Prev', 'M12 5L2 12l10 7z M22 5l-10 7 10 7z'],
-  right: ['Next', 'M12 5l10 7-10 7z M2 5l10 7-10 7z'],
+  up: ['Zoom +', 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6M7 10h6m-3-3v6'],
+  down: ['Zoom −', 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6M7 10h6'],
+  left: ['Prev', 'M19 5L8 12l11 7z M5 5v14'],
+  right: ['Next', 'M5 5l11 7-11 7z M19 5v14'],
   ok: ['Pause', 'M8 5v14 M16 5v14'],
 };
 const pan = {
@@ -62,6 +62,9 @@ export function createRemotePad(parent: HTMLElement, activate: (key: PadKey) => 
     if (hideAfterMs > 0) timer = window.setTimeout(hide, hideAfterMs);
   }
 
+  function setPinned(pinned: boolean): void {
+    pad.querySelector('#remote-pad-pin')?.setAttribute('aria-pressed', String(pinned));
+  }
   function addPinControl(pinned: boolean, onChange: (next: boolean) => void): void {
     const button = document.createElement('button');
     button.type = 'button';
@@ -72,15 +75,15 @@ export function createRemotePad(parent: HTMLElement, activate: (key: PadKey) => 
     button.addEventListener('mousedown', e => e.preventDefault());
     button.addEventListener('click', () => {
       if (pad.hidden) return;
-      pinned = !pinned;
-      button.setAttribute('aria-pressed', String(pinned));
-      onChange(pinned);
+      const next = button.getAttribute('aria-pressed') !== 'true';
+      setPinned(next);
+      onChange(next);
     });
     pad.appendChild(button);
   }
 
   return {
-    show, sync, hide, addPinControl,
+    show, sync, hide, addPinControl, setPinned,
     ignorePointer: () => { pad.style.pointerEvents = 'none'; },
     get visible() { return !pad.hidden; },
     contains: (target: EventTarget | null) => target instanceof Node && pad.contains(target),

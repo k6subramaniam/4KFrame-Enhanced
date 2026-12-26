@@ -6,9 +6,12 @@ import { createRemoteFramingQueue, remotePressMoved, REMOTE_MOVE_CANCEL_PX } fro
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const dpad = /<div class="remote-pan-keys"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
 
-test('the phone remote arrow pad zooms with up and down and pans with left and right', () => {
+test('the phone remote has four pan directions and a separate zoom rocker', () => {
   const actions = [...dpad.matchAll(/data-remote-crop-action="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(actions, ['zoom-in', 'pan-left', 'pan-right', 'zoom-out']);
+  assert.deepEqual(actions, ['pan-up', 'pan-left', 'pan-right', 'pan-down']);
+  const rocker = html.split('class="remote-zoom-keys"')[1].split('</section>')[0];
+  assert.match(rocker, /data-remote-crop-action="zoom-in"/);
+  assert.match(rocker, /data-remote-crop-action="zoom-out"/);
 });
 
 test('reset is kept out of the arrow pad so a thumb sliding off an arrow cannot hit it', () => {
@@ -30,7 +33,7 @@ test('arrow and zoom keys let a drag scroll the sheet', () => {
   for (const rule of keyRules) assert.doesNotMatch(rule, /touch-action:none/);
 });
 
-test('up zooms the TV in and down zooms it out', async () => {
+test('pan up and down preserve zoom', async () => {
   let committed = { zoom: 1, panX: 0, panY: 0 };
   const queue = createRemoteFramingQueue({
     read: () => committed,
@@ -41,13 +44,19 @@ test('up zooms the TV in and down zooms it out', async () => {
   queue.activate('zoom-in');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.ok(committed.zoom > 1);
+  queue.activate('pan-up');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(committed, { zoom: 1.1, panX: 0, panY: -0.1 });
+  queue.activate('pan-down');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(committed, { zoom: 1.1, panX: 0, panY: 0 });
   queue.activate('zoom-out');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(committed.zoom, 1);
 });
 
-test('the arrow pad layout places zoom in on top and zoom out at the bottom', () => {
+test('the arrow pad layout places pan up on top and pan down at the bottom', () => {
   const css = readFileSync(new URL('../../src/mediaActivity.css', import.meta.url), 'utf8');
-  assert.match(css, /\.remote-pan-keys \[data-remote-crop-action="zoom-in"\] \{ grid-area:1\/2; \}/);
-  assert.match(css, /\.remote-pan-keys \[data-remote-crop-action="zoom-out"\] \{ grid-area:3\/2; \}/);
+  assert.match(css, /\.remote-pan-keys \[data-remote-crop-action="pan-up"\] \{ grid-area:1\/2; \}/);
+  assert.match(css, /\.remote-pan-keys \[data-remote-crop-action="pan-down"\] \{ grid-area:3\/2; \}/);
 });

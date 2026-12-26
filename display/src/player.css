@@ -271,3 +271,34 @@
 @media (prefers-reduced-motion: reduce) {
   #public-bottom-controller, #public-controls button { transition: none; }
 }
+
+/* Cinema is a local display preference. Keep Back, taps and status feedback available. */
+#app.cinema #clock, #app.cinema #caption, #app.cinema #qr { display: none; }
+.public-display-heading, .public-playback-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.public-display-heading { margin: .65rem 0 .3rem; }
+.public-display-heading .public-control-title { margin: 0; font-size: 1.2rem; }
+#public-cinema { gap: .4rem; }
+#public-cinema-tip, #public-up-next, #public-picture dt { color: var(--muted); font-size: .9rem; }
+#public-up-next, #public-resume { margin-top: .65rem; }
+#public-up-next { display: flex; align-items: center; gap: .65rem; }
+#public-up-next img { width: 5rem; height: 3rem; object-fit: cover; border-radius: .55rem; }
+#public-up-next strong { display: block; color: var(--display-text); font-size: 1rem; }
+#public-control-panel #public-resume { color: var(--accent); }
+#public-speed [role="group"] { display: flex; flex-wrap: wrap; gap: .35rem; }
+#public-speed [data-speed] { flex: 1 0 auto; padding-inline: .25rem; font-size: .9rem; }
+#public-speed-value { color: var(--accent); margin-left: .35rem; }
+#public-picture { border-bottom: 1px solid var(--line); }
+#public-picture summary { cursor: pointer; padding: .85rem .25rem; font-weight: 600; }
+#public-picture dl {
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .45rem 1rem;
+}
+#public-picture dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }

@@ -41,7 +41,7 @@ export function registerQueue(app: FastifyInstance): void {
         for (const id of selected) {
           const item = byId.get(id);
           if (!item) return reply.code(409).send({ error: 'Selection changed. Refresh the library and try again.' });
-          if (item.kind === 'video' && (item.transcoding || item.upscaling)) {
+          if (item.kind === 'video' && (item.transcoding || (item.upscaling && !item.pendingQuality))) {
             return reply.code(409).send({ error: 'Some selected videos are still processing. Try again when ready.' });
           }
         }

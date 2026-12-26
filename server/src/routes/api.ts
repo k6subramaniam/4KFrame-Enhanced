@@ -7,6 +7,7 @@ import path from 'node:path';
 import { queryMediaActivity, registerMediaActivity } from '../mediaActivity.js';
 import { registerFavorites } from '../favorites.js';
 import { registerQueue } from './queue.js';
+import { registerUploadChunks } from './uploadChunks.js';
 import { promises as fs } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import QRCode from 'qrcode';
@@ -47,6 +48,7 @@ import { ingestImage } from '../media/images.js';
 import { ingestVideo } from '../media/video.js';
 import {
   cancelVideoProcessingJob,
+  processUpload,
   enqueueTranscode,
   enqueueUpscale,
   retryVideoProcessingJob,
@@ -79,14 +81,6 @@ function mediaIds(body: unknown): string[] | null {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_BULK_IDS) return null;
   if (ids.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 256)) return null;
   return [...new Set(ids)];
-}
-
-/** Scratch dir for in-progress chunked uploads. */
-const UPLOADS_DIR = path.join(DATA_DIR, '.uploads');
-
-/** Validate a client-supplied upload id (prevents path traversal). */
-function safeUploadId(id: unknown): string | null {
-  return typeof id === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(id) ? id : null;
 }
 
 /** /api/* paths reachable without a login when an admin password is configured. */
@@ -304,7 +298,11 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
 
   app.get('/api/seek-to', async (req, reply) => {
     const item = getCurrent()[0];
-    const targetSec = Number((req.query as { time?: unknown }).time);
+    const { time, itemId } = req.query as { time?: unknown; itemId?: unknown };
+    if (itemId !== undefined && itemId !== item?.id) {
+      return reply.code(409).send({ error: 'The video changed. Seek in the current video.' });
+    }
+    const targetSec = Number(time);
     if (!item || item.kind !== 'video' || !Number.isFinite(targetSec)) {
       return reply.code(400).send({ error: 'active video and target time required' });
     }
@@ -313,7 +311,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     const target = duration > 0 ? Math.min(duration, Math.max(0, targetSec)) : Math.max(0, targetSec);
     const current = Math.max(0, Number(playback?.currentTime ?? 0));
     const deltaSec = target - current;
-    if (Math.abs(deltaSec) > 0.01) hub.emitEvent({ type: 'seek', itemId: item.id, deltaSec });
+    hub.emitEvent({ type: 'seek', itemId: item.id, deltaSec, targetSec: target });
     return { ok: true, time: target };
   });
   app.get('/api/pause', async () => { setPaused(true); return { ok: true }; });
@@ -490,9 +488,16 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   app.post('/api/trash/restore', async (req, reply) => {
     const ids = mediaIds(req.body);
     if (!ids) return reply.code(400).send({ error: 'invalid media ids' });
-    const missing = ids.filter((id) => !getTrashItem(id));
+    const trash = new Map(ids.map(id => [id, getTrashItem(id)]));
+    const missing = ids.filter((id) => !trash.get(id));
     if (missing.length) return reply.code(404).send({ error: 'trash media not found', missing });
     const restored = await restoreTrashItems(ids);
+    await Promise.all(restored.map(async item => {
+      if (getItem(item.id) !== item) return;
+      const pending = trash.get(item.id)?.pendingQuality;
+      if (item.transcoding) enqueueTranscode(item);
+      else if (pending) await enqueueUpscale(item, pending.target, pending.quality, false);
+    }));
     queueMissingScans(restored);
     refresh();
     hub.emitEvent({ type: 'library', items: listItems() });
@@ -610,37 +615,12 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     return { ok: errors.length === 0, added, errors };
   });
 
-  // --- Chunked upload: stream a large file in small pieces (works behind proxies/CDNs
-  // that cap request body size, e.g. GitHub Codespaces). Append each chunk, then finish. ---
-  app.post('/api/upload/chunk', async (req, reply) => {
-    const id = safeUploadId((req.query as { id?: string }).id);
-    if (!id) return reply.code(400).send({ error: 'invalid upload id' });
-    const body = req.body;
-    if (!Buffer.isBuffer(body) || body.length === 0) return reply.code(400).send({ error: 'empty chunk' });
-    await fs.mkdir(UPLOADS_DIR, { recursive: true });
-    await fs.appendFile(path.join(UPLOADS_DIR, id), body);
-    return { ok: true };
-  });
-
-  app.post('/api/upload/finish', async (req, reply) => {
-    const q = req.query as { id?: string; name?: string; type?: string; createdAt?: string };
-    const id = safeUploadId(q.id);
-    if (!id) return reply.code(400).send({ error: 'invalid upload id' });
-    const tmp = path.join(UPLOADS_DIR, id);
-    try {
-      const buf = await fs.readFile(tmp).catch(() => null);
-      if (!buf || buf.length === 0) return reply.code(400).send({ ok: false, error: 'no chunks received' });
-      const item = await ingestUpload(buf, q.name || 'upload', q.type, parseOptionalTimestamp(q.createdAt));
-      invalidateStorageCache();
-      refresh();
-      hub.emitEvent({ type: 'library', items: listItems() });
-      return { ok: true, item };
-    } catch (err) {
-      app.log.error({ err, name: q.name }, 'chunked upload finish failed');
-      return reply.code(200).send({ ok: false, error: (err as Error).message });
-    } finally {
-      await fs.rm(tmp).catch(() => undefined);
-    }
+  registerUploadChunks(app, path.join(DATA_DIR, '.uploads'), async (buf, name, type, createdAt) => {
+    const item = await ingestUpload(buf, name, type, createdAt);
+    invalidateStorageCache();
+    refresh();
+    hub.emitEvent({ type: 'library', items: listItems() });
+    return item;
   });
 
   // --- Google Photos (new) ---
@@ -724,15 +704,9 @@ async function ingestUpload(
     storageLocation: 'Frame storage',
   });
   await addItem(item);
-  enqueueTranscode(item);
+  await processUpload(item);
   enqueueFaceDetection(item);
   return item;
-}
-
-function parseOptionalTimestamp(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const timestamp = Number(value);
-  return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : undefined;
 }
 
 async function enrichMediaItems(source: MediaItem[]): Promise<MediaItem[]> {

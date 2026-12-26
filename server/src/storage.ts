@@ -6,7 +6,7 @@
 import { promises as fs } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
-import { MEDIA_DIR } from './env.js';
+import { MEDIA_DIR, ORIGINAL_DIR } from './env.js';
 
 async function dirSize(dir: string): Promise<number> {
   let total = 0;
@@ -44,7 +44,7 @@ export async function computeStorage(force = false): Promise<{ used: number; fre
     return { used: cached.used, free: cached.free };
   }
 
-  const used = await dirSize(MEDIA_DIR);
+  const used = await dirSize(MEDIA_DIR) + await dirSize(ORIGINAL_DIR);
   let free = 0;
   try {
     const fsStats = await statfs(MEDIA_DIR);

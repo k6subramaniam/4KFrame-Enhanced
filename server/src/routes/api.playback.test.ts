@@ -124,3 +124,19 @@ test('GET /api/seek only broadcasts bounded seeks for an active video', async (t
   assert.equal(response.statusCode, 200);
   assert.deepEqual(await event, { type: 'seek', itemId: 'route-video', deltaSec: 300 });
 });
+
+test('absolute seeks work beyond 5 minutes and reject stale admin controls', async t => {
+  const app = Fastify({ logger: false });
+  await registerApi(app);
+  await app.ready();
+  t.after(async () => app.close());
+  await store.addItem({ ...item('long', 'video'), durationSec: 1800 });
+  await slideshow.cast('long');
+  const events: unknown[] = [];
+  const off = hub.onEvent(event => { if (event.type === 'seek') events.push(event); });
+  t.after(off);
+  assert.equal((await app.inject('/api/seek-to?time=900&itemId=long')).statusCode, 200);
+  await slideshow.cast('route-video');
+  assert.equal((await app.inject('/api/seek-to?time=44&itemId=long')).statusCode, 409);
+  assert.deepEqual(events, [{ type: 'seek', itemId: 'long', targetSec: 900, deltaSec: 900 }]);
+});

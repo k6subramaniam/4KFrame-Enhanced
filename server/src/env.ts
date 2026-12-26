@@ -10,6 +10,7 @@ export const DATA_DIR = process.env.FRAME_DATA_DIR
   ? path.resolve(process.env.FRAME_DATA_DIR)
   : path.resolve(__dirname, '../../data');
 
+export const ORIGINAL_DIR = path.join(DATA_DIR, 'originals');
 export const MEDIA_DIR = path.join(DATA_DIR, 'photos');
 export const DB_FILE = path.join(DATA_DIR, 'frame.json');
 

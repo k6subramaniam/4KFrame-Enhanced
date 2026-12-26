@@ -188,6 +188,16 @@ pick items in Google's UI, and they're imported onto the frame.
 - **Companion / web** — the admin PWA's Cast mode pushes any item to the frame over the
   LAN via `POST /api/cast/:id`.
 
+### Playback, uploads and saved playlists
+
+- In the public player, open **Display settings** to change video speed, resume an unfinished video or check **Picture details**. Cinema hides the clock, captions and QR on this display. Resume positions and remote preferences live in this browser. Playback commands affect the shared frame.
+- In **Admin → Library**, select items and use **Save playlist**. Under **More → Playlists & schedules**, play a list now or choose weekdays, time and time zone. A scheduled start replaces the active queue, skips unavailable files, and releases Pause and Hold. A missed start while the server is offline waits for the next scheduled occurrence.
+- After a failed upload, retry just that file or skip it. Reselecting the same unchanged file in this browser within a day can resume its saved chunks.
+- **Admin → More → Media quality & originals** controls new uploads and imports. High quality up to 4K is the default. Choose 1080p for smaller playback copies, Standard for simple resizing, or opt into local AI for eligible files. Photos and videos can be switched off independently. Existing items are untouched unless you confirm **Optimize existing library** or request an individual upgrade. Targets preserve orientation and aspect ratio, and items already at target are skipped. Undo an enhancement before switching methods at the same size.
+- **Download original** returns the bytes retained at ingestion. Originals cannot be reconstructed for earlier uploads if they were discarded. **Undo enhancement** restores the pre-enhancement playback copy, including any necessary TV compatibility conversion. Emptying Trash permanently deletes retained originals along with the other assets.
+- Processing runs one job at a time and requires extra disk space. AI uses a bundled FSRCNN 2× model with CPU inference and resizing. It can change textures, cannot recover guaranteed detail, and may take hours on video. It uses the average frame rate for video. Use High for variable frame rates. The Docker image includes the model and runtime. For a local setup point `FRAME_AI_PYTHON` at a Python 3.11 environment with the pins in Dockerfile and run `"$FRAME_AI_PYTHON" server/models/enhance/restore.py check`. FFmpeg and FFprobe are required for video processing.
+- Back up the complete data volume, including `photos/`, `originals/`, `playlists.json` and `optimization.json`. The metadata export alone does not include the playback assets, originals, playlist definitions or optimization preferences.
+
 ### TV remote / keyboard control
 When the display is open in an authenticated TV browser (or in private LAN mode with
 `FRAME_ADMIN_PASSWORD` unset), use the directional pad on the player.
@@ -218,8 +228,11 @@ anywhere on the picture as centre. It replaces touch gestures and pointer select
 on the wheel. Return to `/` for normal mouse operation. The player can only react
 to events delivered by the TV and Browser.
 
-To use the optional circular controls, click the picture when the bar is hidden
-or open `/?pad=1`. **Keep open** pins the wheel on this device. Select it again
+In **Display settings → TV remote**, choose **Wheel** for the circular controls
+or **Compact** for the bar. Adjust the timeout or use **Test a button**, then
+choose an action and press the corresponding remote key. **Reset buttons**
+clears these assignments. Back and menu navigation stay available.
+You can also click the picture when the bar is hidden or open `/?pad=1`. **Keep open** pins the wheel on this device. Select it again
 and open `/` to return to the compact bar. The URL `/?pad=always` keeps the wheel visible.
 
 On a Samsung TV running the player directly, the dedicated **⏯** button opens

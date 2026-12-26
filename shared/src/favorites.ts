@@ -6,7 +6,7 @@ export function isFavorite(item: MediaItem): boolean { return item.enabled !== f
 
 export function playableFavorites(items: MediaItem[], media: PlaybackMediaMode = 'both', sort: FavoritesSort = 'library'): MediaItem[] {
   const result = items.filter((item) => isFavorite(item)
-    && (item.kind !== 'video' || (!item.transcoding && !item.upscaling))
+    && (item.kind !== 'video' || (!item.transcoding && (!item.upscaling || !!item.pendingQuality)))
     && (media === 'both' || item.kind === (media === 'photos' ? 'photo' : 'video')));
   if (sort === 'library') return result;
   const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });

@@ -15,6 +15,8 @@
         <nav id="public-bottom-controller"></nav>
         <button id="public-controls-toggle" type="button">Controls</button>
         <aside id="public-control-panel">
+          <button id="public-fit-contain" data-quick-action="fill-contain">Fit screen</button>
+          <button id="public-fit-cover" data-quick-action="fill-cover">Fill screen</button>
           <section id="public-zoom-pan-section" data-collapsed="false">
             <button id="public-zoom-pan-toggle" type="button" aria-controls="public-zoom-pan-body" aria-expanded="true">Zoom &amp; Pan</button>
             <div id="public-zoom-pan-body">
@@ -314,6 +316,8 @@
           'public-pan-down',
           'public-pan-left',
           'public-pan-right',
+          'public-fit-contain',
+          'public-fit-cover',
         ];
         const zoomPanToggle = document.getElementById('public-zoom-pan-toggle');
         const zoomPanBody = document.getElementById('public-zoom-pan-body');
@@ -338,13 +342,17 @@
             typeof value === 'number' ? Math.round(value * 1_000_000) / 1_000_000 : value,
           ])),
         }));
+        // Quick actions accumulate locally before any server echo. Opposite
+        // presses must return to the initial crop, and presets must clear it.
         const expected = [
-          { type: 'publicConfig', patch: { zoom: 1.6 } },
-          { type: 'publicConfig', patch: { zoom: 1.2 } },
-          { type: 'publicConfig', patch: { panX: 0.2, panY: -0.4 } },
-          { type: 'publicConfig', patch: { panX: 0.2, panY: -0.2 } },
-          { type: 'publicConfig', patch: { panX: 0.1, panY: -0.3 } },
-          { type: 'publicConfig', patch: { panX: 0.3, panY: -0.3 } },
+          { type: 'publicConfig', patch: { zoom: 1.6, panX: 0.2, panY: -0.3 } },
+          { type: 'publicConfig', patch: { zoom: 1.4, panX: 0.2, panY: -0.3 } },
+          { type: 'publicConfig', patch: { zoom: 1.4, panX: 0.2, panY: -0.4 } },
+          { type: 'publicConfig', patch: { zoom: 1.4, panX: 0.2, panY: -0.3 } },
+          { type: 'publicConfig', patch: { zoom: 1.4, panX: 0.1, panY: -0.3 } },
+          { type: 'publicConfig', patch: { zoom: 1.4, panX: 0.2, panY: -0.3 } },
+          { type: 'publicConfig', patch: { fillMode: 'contain', smartFraming: false, zoom: 1, panX: 0, panY: 0 } },
+          { type: 'publicConfig', patch: { fillMode: 'cover', smartFraming: false, zoom: 1, panX: 0, panY: 0 } },
         ];
         // This test covers command emission. Zoom/pan panel disclosure state is a
         // separate UI concern and must not make command-protocol coverage flaky.

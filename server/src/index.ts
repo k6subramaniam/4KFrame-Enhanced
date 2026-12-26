@@ -25,6 +25,8 @@ import {
   detectLanAddress, detectLanIp,
 } from './env.js';
 import { initStore, getConfig, setConfig } from './store.js';
+import { registerPlaylists, startPlaylistScheduler } from './routes/playlists.js';
+import { registerOptimization } from './routes/optimization.js';
 import { registerApi } from './routes/api.js';
 import { registerWs } from './ws.js';
 import { startSlideshow } from './slideshow.js';
@@ -132,6 +134,8 @@ export async function buildApp(https?: TlsMaterial): Promise<FastifyInstance> {
   await registerApi(app);
   // After registerApi so its `/api/*` auth hook (registered on the same root instance)
   // already covers these routes.
+  registerPlaylists(app);
+  registerOptimization(app);
   await registerLiveCast(app);
   await registerWs(app);
 
@@ -187,6 +191,7 @@ async function main(): Promise<void> {
   saveProgressOnShutdown();
 
   startSlideshow();
+  startPlaylistScheduler();
   startRetentionSweep();
   startBackupSnapshots();
 

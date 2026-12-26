@@ -22,6 +22,7 @@ import {
   importPickerSession,
   setGooglePhotosRetentionDays,
   fetchItems,
+  getPlayback,
   upscaleVideo,
 } from './api.js';
 import { activeCropPreviewSectionHtml, wireCropPreview, syncCropPreviewConfig } from './cropPreview.js';
@@ -117,7 +118,8 @@ function videoQualityPanel(item: MediaItem): string {
     return `<button type="button" data-upscale-target="${target}"${disabled ? ' disabled' : ''}>${text}</button>`;
   };
   return `
-    <div><strong>Current:</strong> ${item.width}×${item.height}</div>
+    <strong data-quality-name style="overflow-wrap:anywhere"></strong>
+    <div>Current: ${item.width}×${item.height}</div>
     <div class="muted" style="margin:.25rem 0 .85rem">Source: ${source.width}×${source.height}${item.upscaleTarget ? ` · Enhanced ${item.upscaleTarget.toUpperCase()}` : ''}</div>
     <div class="row">${button('1080p', '1080p')}${button('4k', '4K')}</div>
     <div class="muted" data-upscale-status style="margin-top:.6rem">${item.upscaling ? '✨ Upscaling in the background…' : item.transcoding ? 'Finish video processing before upscaling.' : 'High-quality Lanczos scaling with light sharpening. It increases output resolution, but cannot recreate detail that was never present in the source.'}</div>`;
@@ -159,23 +161,41 @@ function wireVideoSpeed(
   }));
 }
 
-function wireVideoQuality(root: HTMLElement, item?: MediaItem): void {
-  if (!item || item.kind !== 'video') return;
-  const status = root.querySelector<HTMLElement>('[data-upscale-status]');
-  const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-upscale-target]')];
+/** Update only the quality panel when playback advances or a job finishes.
+ * Other inputs, expanded panels and preview gestures keep their state. */
+export function syncVideoQuality(root: HTMLElement, item?: MediaItem): void {
+  const panel = root.querySelector<HTMLElement>('[data-panel-id="video-quality"]');
+  const body = panel?.querySelector<HTMLElement>('.panel-body-inner');
+  if (!panel || !body) return;
+  panel.hidden = item?.kind !== 'video';
+  if (!item || item.kind !== 'video') {
+    body.replaceChildren();
+    delete body.dataset.videoId;
+    delete body.dataset.version;
+    return;
+  }
+  const version = JSON.stringify([item.id, item.file, item.width, item.height, item.upscaleTarget, item.upscaling, item.transcoding]);
+  if (body.dataset.version === version) return;
+  body.dataset.videoId = item.id;
+  body.dataset.version = version;
+  body.innerHTML = videoQualityPanel(item);
+  body.querySelector<HTMLElement>('[data-quality-name]')!.textContent = item.originalFilename ?? item.file;
+  const status = body.querySelector<HTMLElement>('[data-upscale-status]');
+  const buttons = [...body.querySelectorAll<HTMLButtonElement>('[data-upscale-target]')];
   buttons.forEach((button) => {
     button.addEventListener('click', async () => {
       const target = button.dataset.upscaleTarget as VideoUpscaleTarget | undefined;
       if (!target || (target !== '1080p' && target !== '4k')) return;
+      const disabled = buttons.map(candidate => candidate.disabled);
       buttons.forEach((candidate) => { candidate.disabled = true; });
-      if (status) status.textContent = `✨ Upscaling to ${target === '4k' ? '4K' : '1080p'} in the background…`;
       try {
+        const current = await getPlayback();
+        if (current.itemId !== item.id || !button.isConnected) throw new Error('The video changed. Check the current video and try again.');
         await upscaleVideo(item.id, target);
-        item.upscaling = true;
         toast(`Video upscale to ${target === '4k' ? '4K' : '1080p'} started.`);
-        void waitForUpscale(item.id, target, status);
+        void waitForUpscale(item.id, target, body);
       } catch (error) {
-        buttons.forEach((candidate) => { candidate.disabled = false; });
+        buttons.forEach((candidate, i) => { candidate.disabled = disabled[i]; });
         if (status) status.textContent = (error as Error).message;
         toast(`Could not upscale video: ${(error as Error).message}`, { error: true });
       }
@@ -186,22 +206,23 @@ function wireVideoQuality(root: HTMLElement, item?: MediaItem): void {
 async function waitForUpscale(
   id: string,
   target: VideoUpscaleTarget,
-  status?: HTMLElement | null,
+  body: HTMLElement,
 ): Promise<void> {
   for (let attempt = 0; attempt < 180; attempt += 1) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 4000));
-    const item = (await fetchItems().catch(() => [])).find((candidate) => candidate.id === id);
+    const items = await fetchItems().catch(() => undefined);
+    if (!items) continue;
+    const item = items.find((candidate) => candidate.id === id);
     if (!item) return;
     if (item.upscaling) continue;
-    if (status?.isConnected) {
-      status.textContent = item.upscaleTarget === target
-        ? `✓ Upscale complete: ${item.width}×${item.height}`
-        : 'Upscale stopped before completion.';
+    const root = body.closest<HTMLElement>('#settings');
+    if (root && body.dataset.videoId === id) {
+      syncVideoQuality(root, item);
     }
     if (item.upscaleTarget === target) toast(`Video upscale complete: ${item.width}×${item.height}.`);
     return;
   }
-  if (status?.isConnected) status.textContent = 'Upscale is still running in the background.';
+  if (body.dataset.videoId === id) toast('Upscaling is still running in the background.');
 }
 
 /** Retention selector for the Google Photos panel (how long imported copies are kept). */
@@ -292,9 +313,7 @@ export async function renderSettings(root: HTMLElement, data: ApiDataPayload, cu
     renderSharedPanel('playback-media'),
     renderSharedPanel('video-audio'),
     settingsPanel('video-speed', 'Video Speed', videoSpeedPanel(data), isOpen('video-speed')),
-    currentItem?.kind === 'video'
-      ? settingsPanel('video-quality', 'Video Quality', videoQualityPanel(currentItem), isOpen('video-quality'))
-      : '',
+    settingsPanel('video-quality', 'Video Quality', '', isOpen('video-quality')),
     renderSharedPanel('effects'),
     renderSharedPanel('screen-orientation'),
     renderSharedPanel('qr-code'),
@@ -338,7 +357,7 @@ export async function renderSettings(root: HTMLElement, data: ApiDataPayload, cu
 
   wireSharedSettings(root, adapter);
   wireVideoSpeed(root, data, updateConfig);
-  wireVideoQuality(root, currentItem);
+  syncVideoQuality(root, currentItem);
   syncCropPreview = wireCropPreview(root, updateConfig);
   wirePickerImport(root);
   wireRetention(root, data);

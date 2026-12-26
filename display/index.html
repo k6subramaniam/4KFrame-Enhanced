@@ -152,6 +152,7 @@
       .hidden { display: none !important; }
     </style>
     <link rel="stylesheet" href="/src/player.css" />
+    <link rel="stylesheet" href="/src/remote.css" />
   </head>
   <body>
     <div id="app">
@@ -240,7 +241,55 @@
             </div>
 
             <aside id="public-control-panel" aria-label="Display adjustments" hidden>
-              <h2 class="public-control-title">Display settings</h2>
+              <div class="public-display-heading">
+                <h2 class="public-control-title">Display settings</h2>
+                <button type="button" id="public-cinema" aria-pressed="false" aria-describedby="public-cinema-tip">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M3 9h18M3 15h18"/></svg>
+                  Cinema
+                </button>
+              </div>
+              <div id="public-cinema-tip">Cinema hides the clock, captions and QR code on this screen.</div>
+              <div class="public-playback-row">
+                <div id="public-up-next" hidden>
+                  <img alt="" loading="lazy" hidden />
+                  <span>Up next <strong></strong></span>
+                </div>
+                <button id="public-resume" type="button" hidden></button>
+              </div>
+              <div id="public-speed" hidden>
+                <div class="public-section-label">Playback speed <span id="public-speed-value"></span></div>
+                <div role="group" aria-label="Playback speed">
+                  <button type="button" data-speed="0.5">0.5×</button>
+                  <button type="button" data-speed="1">1×</button>
+                  <button type="button" data-speed="1.25">1.25×</button>
+                  <button type="button" data-speed="1.5">1.5×</button>
+                  <button type="button" data-speed="2">2×</button>
+                </div>
+              </div>
+              <details id="public-picture">
+                <summary>Picture details</summary>
+                <dl>
+                  <dt>Source</dt><dd id="public-source-size"></dd>
+                  <dt>Playback</dt><dd id="public-decoded-size"></dd>
+                  <dt>Zoom</dt><dd id="public-picture-zoom"></dd>
+                </dl>
+              </details>
+
+              <details id="public-remote-settings">
+                <summary>TV remote</summary>
+                <div class="public-section-label">Controls on this screen</div>
+                <div id="remote-style" role="group" aria-label="Playback control style"></div>
+                <div class="public-section-label">Hide playback controls after</div>
+                <div id="remote-timeout" role="group" aria-label="Hide controls after"></div>
+                <p>Use Back to open or close the controls. Button changes apply to playback on this device. Menu and pan directions stay the same.</p>
+                <div role="group" aria-label="Remote button tools">
+                  <button type="button" id="remote-test">Test a button</button>
+                  <button type="button" id="remote-clear">Reset buttons</button>
+                </div>
+                <div class="public-section-label">Choose an action, then press a remote button</div>
+                <div id="remote-keys" role="group" aria-label="Assign playback buttons"></div>
+                <div id="remote-test-status" role="status"></div>
+              </details>
 
               <div id="public-quick-actions" aria-label="Quick display actions">
                 <div class="public-section-label">Framing</div>

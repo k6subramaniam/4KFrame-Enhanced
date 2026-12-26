@@ -12,6 +12,7 @@ import {
   FRAME_ASPECTS,
   MOTION_MODES,
   PLAYBACK_MEDIA_MODES,
+  VIDEO_PLAYBACK_RATE_MIN, VIDEO_PLAYBACK_RATE_MAX,
   isSeekOffsetSec,
   TRANSITIONS,
   type ControlMessage,
@@ -20,20 +21,22 @@ import {
   type FrameConfig,
   type FrameEvent,
   type MotionMode,
+  type MediaItem,
   type PlaybackMediaMode,
   type TransitionName,
   isQuarterTurn,
 } from '@4kframe/shared';
 import { hub } from './hub.js';
 import { reportMediaPresented } from './mediaActivity.js';
-import { getConfig, setConfig } from './store.js';
-import { cast, next, previous, progress, getCurrent, getCurrentPresentationId, refresh, setPaused, setHold, isPaused, isHolding, playSequence, clearQueue } from './slideshow.js';
+import { getConfig, setConfig, getItem } from './store.js';
+import { playbackQueue, syncVideoClock, cast, next, previous, progress, getCurrent, getCurrentPresentationId, refresh, setPaused, setHold, isPaused, isHolding, playSequence, clearQueue } from './slideshow.js';
 import * as auth from './auth.js';
 import { clearDisplayPlayback, reportDisplayPlayback } from './displayPlayback.js';
 import { getActiveLiveCast } from './liveCast.js';
 import { reportDisplayHeartbeat } from './presence.js';
 
 type PublicConfigPatch = Partial<Pick<FrameConfig,
+  | 'videoPlaybackRate'
   | 'photoPeriod'
   | 'transitionPeriod'
   | 'zoom'
@@ -59,7 +62,7 @@ const PUBLIC_DISPLAY_CONTROL_TYPES = new Set<ControlMessage['type']>([
   'next', 'previous', 'pause', 'resume', 'hold', 'getPlaybackState', 'seek', 'publicConfig', 'playbackState', 'displayHeartbeat', 'mediaPresented',
 ]);
 const PUBLIC_CONFIG_KEYS = new Set([
-  'photoPeriod',
+  'photoPeriod', 'videoPlaybackRate',
   'transitionPeriod',
   'zoom',
   'panX',
@@ -104,6 +107,12 @@ function validatePublicConfigPatch(patch: unknown): PublicConfigPatch | null {
     if (!PUBLIC_CONFIG_KEYS.has(key)) return null;
 
     switch (key) {
+      case 'videoPlaybackRate': {
+        const parsed = parseNumber(value);
+        if (parsed === null) return null;
+        sanitized.videoPlaybackRate = clamp(parsed, VIDEO_PLAYBACK_RATE_MIN, VIDEO_PLAYBACK_RATE_MAX);
+        break;
+      }
       case 'photoPeriod': {
         const parsed = parseNumber(value);
         if (parsed === null) return null;
@@ -194,6 +203,19 @@ async function applyConfigPatch(patch: Partial<FrameConfig>): Promise<void> {
   refresh();
 }
 
+// Send only the current presentation to public receivers. Smart framing needs
+// region geometry, never names, match identifiers, activity or original paths.
+function displayItem(item: MediaItem): MediaItem {
+  const { id, kind, width, height, file, preview, thumb, poster, durationSec, createdAt, source, caption,
+    rotation, flipHorizontal, flipVertical, sourceWidth, sourceHeight, upscaleSourceWidth, upscaleSourceHeight } = item;
+  return {
+    id, kind, width, height, file, preview, thumb, poster, durationSec, createdAt, source, caption,
+    rotation, flipHorizontal, flipVertical, sourceWidth, sourceHeight, upscaleSourceWidth, upscaleSourceHeight,
+    faces: item.faces?.map(({ box, timestampSec }) => ({ box, timestampSec })),
+    focusRegions: item.focusRegions?.map(({ box, source, confidence }) => ({ box, source, confidence })),
+  };
+}
+
 export async function registerWs(app: FastifyInstance): Promise<void> {
   app.get('/ws', { websocket: true }, (socket, req) => {
     const authed = auth.isAuthed(req.headers.cookie);
@@ -207,20 +229,33 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
     }
 
     const send = (event: FrameEvent, serialize = () => JSON.stringify(event)) => {
-      if (socket.readyState !== socket.OPEN || ((event.type === 'faces' || event.type === 'queue') && !authed)) return;
+      if (socket.readyState !== socket.OPEN || ((event.type === 'faces' || event.type === 'queue' || event.type === 'library') && !authed)) return;
       // A stalled receiver must not accumulate unlimited pending catalog/event buffers.
       // Reconnection gets fresh state through the existing connection handshake.
       if (socket.bufferedAmount > 8 * 1024 * 1024) {
         socket.terminate();
         return;
       }
-      socket.send(serialize(), (error?: Error) => {
+      const data = !authed && event.type === 'show'
+        ? JSON.stringify({ ...event, items: event.items.map(displayItem) }) : serialize();
+      socket.send(data, (error?: Error) => {
         if (error) socket.terminate();
       });
     };
 
     // Bridge hub events to this client.
-    const off = hub.onEvent(send);
+    let display = false;
+    const sendUpcoming = () => {
+      const id = playbackQueue(1, 0).upcoming[0];
+      const item = id ? getItem(id) : undefined;
+      // No queue IDs, captions or original media. Only a display-safe thumbnail.
+      const thumb = item?.kind === 'video' ? item.poster : item?.thumb;
+      send({ type: 'upNext', kind: item?.kind ?? null, ...(thumb && thumb !== item?.file ? { thumb } : {}) });
+    };
+    const off = hub.onEvent((event, serialize) => {
+      send(event, serialize);
+      if (display && (event.type === 'show' || event.type === 'queue' || event.type === 'library')) sendUpcoming();
+    });
 
     // Send current state on connect.
     send({ type: 'config', config: getConfig() });
@@ -263,6 +298,7 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
           break;
         case 'displayHeartbeat':
           reportDisplayHeartbeat();
+          if (!display) { display = true; sendUpcoming(); }
           break;
         case 'playbackState': {
           const current = getCurrent()[0];
@@ -271,12 +307,14 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
           if (
             current?.kind !== 'video'
             || current.id !== msg.itemId
+            || (msg.presentationId !== undefined && msg.presentationId !== getCurrentPresentationId())
             || !Number.isFinite(currentTime)
             || !Number.isFinite(duration)
             || currentTime < 0
             || duration < 0
             || typeof msg.seekable !== 'boolean'
           ) break;
+          syncVideoClock(currentTime, duration);
           reportDisplayPlayback(socket, {
             itemId: msg.itemId,
             currentTime,

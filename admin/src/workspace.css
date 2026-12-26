@@ -143,15 +143,17 @@ body.has-selection { --dock-space:calc(124px + env(safe-area-inset-bottom)); }
 }
 #play-results { bottom:calc(75px + env(safe-area-inset-bottom)); max-width:calc(100% - 28px); }
 #workspace #bulk-toolbar.active {
-  display:grid; grid-template-columns:1fr .75fr 1.25fr; gap:3px; align-items:center;
+  display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; align-items:center;
   background:#10151c; padding:10px max(12px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
   border-radius:0; border:0; border-top:1px solid var(--line);
 }
 #bulk-toolbar button:not(.frame-primary),#bulk-toolbar #bulk-delete {
   min-width:0; background:none; border:none; padding:3px 0; font-size:clamp(12px,3.5vw,15px); gap:5px;
 }
-#bulk-toolbar #bulk-queue { grid-column:1/-1; }
-#bulk-toolbar #bulk-delete { margin:0; grid-column:auto; color:var(--red); }
+#bulk-toolbar button { grid-column:span 2; }
+#bulk-toolbar #bulk-queue, #bulk-toolbar #bulk-playlist { grid-column:span 3; font-size:clamp(12px,3.5vw,15px); }
+#bulk-toolbar #bulk-playlist { border:1px solid var(--line); background:var(--panel-2); border-radius:13px; }
+#bulk-toolbar #bulk-delete { margin:0; grid-column:span 2; color:var(--red); }
 #bulk-toolbar #bulk-unfavorite svg { color:#ffc44c; fill:currentColor; }
 #media-preview,#selection-review {
   color:var(--text); background:var(--panel); border-radius:22px; border:1px solid #374250;
@@ -185,3 +187,12 @@ body.has-selection { --dock-space:calc(124px + env(safe-area-inset-bottom)); }
 @media(prefers-reduced-motion:reduce) {
   #workspace *,#frame-tabs * { transition:none; scroll-behavior:auto; }
 }
+
+#upload-queue { margin:.5rem 1rem 1rem; padding:.75rem; background:var(--panel); border:1px solid var(--line); border-radius:1rem; }
+#upload-queue > div, #upload-queue li { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+#upload-queue progress { display:block; width:100%; accent-color:var(--accent); }
+#upload-queue [data-current], #upload-queue li span { min-width:0; overflow-wrap:anywhere; color:var(--muted); font-size:.85rem; }
+#upload-queue ul { margin:0; padding:0; }
+#upload-queue li { padding-top:.5rem; }
+#upload-queue li span { margin-right:auto; }
+#upload-queue button { min-height:44px; }
