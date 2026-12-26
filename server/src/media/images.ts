@@ -13,7 +13,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { buildFilename, newIdentity, type MediaItem } from '@4kframe/shared';
-import { MEDIA_DIR } from '../env.js';
+import { MEDIA_DIR, ORIGINAL_DIR } from '../env.js';
 import { detectFocusRegionsInImageBuffer } from './focusRegions.js';
 
 export const MAIN_MAX = 3840;
@@ -58,75 +58,54 @@ export async function ingestImage(
   const identity = newIdentity();
   const sharp = await loadSharp();
 
-  let width = 0;
-  let height = 0;
-
-  if (sharp) {
-    const img = sharp(buf, { failOn: 'none' }).rotate(); // respect EXIF orientation
-    const meta = await img.metadata();
-    width = meta.width ?? 0;
-    height = meta.height ?? 0;
-
-
-    await writeVariant(sharp, buf, identity, MAIN_MAX, 'main');
-    await writeVariant(sharp, buf, identity, PREVIEW_MAX, 'preview');
-    await writeVariant(sharp, buf, identity, THUMB_MAX, 'thumb');
-  } else {
-    // Fallback: store original as the main file and reuse it for all variants.
-    const name = buildFilename(identity, 0, 0, 'jpg');
-    await fs.writeFile(path.join(MEDIA_DIR, name), buf);
+  let width = 0, height = 0, sourceWidth = 0, sourceHeight = 0;
+  let mainName = buildFilename(identity, 0, 0, 'jpg');
+  let previewName = mainName, thumbName = mainName, originalAsset = mainName;
+  const created = new Set<string>();
+  try {
+    if (sharp) {
+      const meta = await sharp(buf).metadata();
+      const rotated = [5, 6, 7, 8].includes(meta.orientation ?? 1);
+      sourceWidth = (rotated ? meta.height : meta.width) ?? 0;
+      sourceHeight = (rotated ? meta.width : meta.height) ?? 0;
+      originalAsset = 'source-' + identity + '.bin';
+      await fs.mkdir(ORIGINAL_DIR, { recursive: true });
+      const raw = path.join(ORIGINAL_DIR, originalAsset);
+      await fs.writeFile(raw, buf, { flag: 'wx' });
+      created.add(raw);
+      const variant = async (max: number) => {
+        // Sharp reports dimensions after both EXIF rotation and resizing.
+        const { data, info } = await sharp(buf).rotate()
+          .resize(max, max, { fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 90, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+        const name = buildFilename(identity, info.width, info.height, 'jpg');
+        const file = path.join(MEDIA_DIR, name);
+        if (!created.has(file)) {
+          await fs.writeFile(file, data, { flag: 'wx' });
+          created.add(file);
+        }
+        return { name, ...info };
+      };
+      const main = await variant(MAIN_MAX);
+      mainName = main.name;
+      width = main.width;
+      height = main.height;
+      previewName = Math.max(width, height) <= PREVIEW_MAX ? mainName : (await variant(PREVIEW_MAX)).name;
+      thumbName = Math.max(width, height) <= THUMB_MAX ? mainName : (await variant(THUMB_MAX)).name;
+    } else {
+      const raw = path.join(MEDIA_DIR, mainName);
+      await fs.writeFile(raw, buf, { flag: 'wx' });
+      created.add(raw);
+    }
+    const focusRegions = await detectFocusRegionsInImageBuffer(buf);
+    return { item: {
+      id: identity, kind: 'photo', width, height, sourceWidth, sourceHeight,
+      originalAsset, sizeBytes: buf.length, playbackBytes: (await fs.stat(path.join(MEDIA_DIR, mainName))).size,
+      file: mainName, preview: previewName, thumb: thumbName, createdAt: Date.now(), source, caption,
+      ...(focusRegions ? { focusRegions } : {}),
+    } };
+  } catch (error) {
+    await Promise.allSettled([...created].map(file => fs.rm(file, { force: true })));
+    throw error;
   }
-
-  const mainName = sharp
-    ? variantName(identity, await dimsFor(sharp, buf, MAIN_MAX))
-    : buildFilename(identity, 0, 0, 'jpg');
-  const previewName = sharp
-    ? variantName(identity, await dimsFor(sharp, buf, PREVIEW_MAX))
-    : mainName;
-  const thumbName = sharp ? variantName(identity, await dimsFor(sharp, buf, THUMB_MAX)) : mainName;
-
-  const focusRegions = await detectFocusRegionsInImageBuffer(buf);
-
-  const item: MediaItem = {
-    id: identity,
-    kind: 'photo',
-    width,
-    height,
-    file: mainName,
-    preview: previewName,
-    thumb: thumbName,
-    createdAt: Date.now(),
-    source,
-    caption,
-    ...(focusRegions ? { focusRegions } : {}),
-  };
-  return { item };
-}
-
-async function dimsFor(sharp: SharpModule, buf: Buffer, max: number): Promise<{ w: number; h: number }> {
-  const meta = await sharp(buf).rotate().metadata();
-  const w = meta.width ?? max;
-  const h = meta.height ?? max;
-  const scale = Math.min(1, max / Math.max(w, h));
-  return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
-}
-
-function variantName(identity: string, dims: { w: number; h: number }): string {
-  return buildFilename(identity, dims.w, dims.h, 'jpg');
-}
-
-async function writeVariant(
-  sharp: SharpModule,
-  buf: Buffer,
-  identity: string,
-  max: number,
-  _label: string,
-): Promise<void> {
-  const dims = await dimsFor(sharp, buf, max);
-  const out = path.join(MEDIA_DIR, variantName(identity, dims));
-  await sharp(buf)
-    .rotate()
-    .resize(dims.w, dims.h, { fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: 88, mozjpeg: true })
-    .toFile(out);
 }

@@ -94,7 +94,7 @@
 
         emit({ type: 'config', config: { ...defaultConfig(), videoAudioMode: 'muted', videoLoop: true } });
         emit({ type: 'paused', paused: false });
-        emit({
+        const firstPresentation = {
           type: 'show',
           presentationId: 'video-fixture-appearance',
           interactive: false,
@@ -109,7 +109,8 @@
             createdAt: 0,
             source: 'upload',
           }],
-        });
+        };
+        emit(firstPresentation);
         // Wait for the mocked session request and playback initialization, not
         // an arbitrary event-loop turn. Keep a bounded failure if startup breaks.
         const deadline = performance.now() + 2000;
@@ -179,6 +180,15 @@
         }
         checkSeek(() => document.getElementById('public-video-forward').click(), 35);
         checkSeek(() => document.getElementById('public-video-back').click(), 25);
+        checkSeek(() => emit({ type: 'seek', itemId: 'video-1', targetSec: 37, deltaSec: -8 }), 37);
+        const beforeReconnect = playCalls;
+        emit(firstPresentation);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        if (playCalls !== beforeReconnect || video.currentTime !== 37) throw new Error('Reconnect restarted the same video');
+        video.dispatchEvent(new Event('ended'));
+        if (sent.at(-1)?.type !== 'playbackState' || sent.at(-1).presentationId !== firstPresentation.presentationId) {
+          throw new Error('Completion must report the active presentation');
+        }
         const slider = document.getElementById('public-video-seek');
         checkSeek(() => {
           slider.value = '500';

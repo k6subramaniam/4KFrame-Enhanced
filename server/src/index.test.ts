@@ -243,6 +243,10 @@ test('health and login/session endpoints stay open when auth is required', async
   await withApp('test-index-password', async (app) => {
     const health = await app.inject({ method: 'GET', url: '/api/health' });
     assert.equal(health.statusCode, 200);
+    assert.equal(typeof health.json().aiProcessing, 'boolean');
+    for (const url of ['/api/admin/optimization', '/api/admin/optimization/id/original', '/api/admin/playlists']) {
+      assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401);
+    }
 
     const me = await app.inject({ method: 'GET', url: '/api/me' });
     assert.equal(me.statusCode, 200);

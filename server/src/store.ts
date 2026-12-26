@@ -261,6 +261,10 @@ export async function restoreTrashItems(ids: string[]): Promise<MediaItem[]> {
     const restoredItem: MediaItem = { ...item };
     delete restoredItem.trashedAt;
     delete restoredItem.trashExpiresAt;
+    // An in-memory job for the pre-Trash record no longer owns this copy.
+    // The restore route requeues known recipes and required video conversions.
+    if (restoredItem.upscaling) restoredItem.upscaling = false;
+    delete restoredItem.pendingQuality;
     d.items.push(restoredItem);
     d.order.push(restoredItem.id);
     activeIds.add(restoredItem.id);

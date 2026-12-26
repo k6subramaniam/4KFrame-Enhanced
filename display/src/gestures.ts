@@ -4,6 +4,7 @@
  * - Double-tap: zoom to 2× around the tap point; double-tap again to reset.
  * - Pinch: continuously zoom around the pinch focal point.
  * - Drag while zoomed: pan the image (updates are rAF-coalesced).
+ * - Swipe horizontally at original size: change items.
  *
  * Gestures that start on control UI are ignored so buttons/ranges stay native. Single taps
  * are left alone — the shell uses them to reveal its controls.
@@ -15,6 +16,7 @@ export interface MediaGestureHandlers {
   /** Apply an absolute zoom + pan (the caller also clamps to its config limits). */
   setZoomPan(zoom: number, panX: number, panY: number): void;
   resetZoomPan(): void;
+  navigate(direction: -1 | 1): void;
 }
 
 const DOUBLE_TAP_MS = 320;
@@ -54,6 +56,7 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
   let downAt = 0;
   let dragging = false;
   let pinching = false;
+  let canSwipe = false;
   let startPanX = 0;
   let startPanY = 0;
   let pinchStart: PinchStart | null = null;
@@ -88,6 +91,7 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
   };
 
   const beginPinch = (): void => {
+    canSwipe = false;
     const pair = pointerPair();
     if (!pair) return;
     const [a, b] = pair;
@@ -112,6 +116,7 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
 
     if (pointers.size === 1) {
       primaryPointer = ev.pointerId;
+      canSwipe = ev.pointerType === 'touch' && handlers.getZoom() <= 1.01;
       downX = ev.clientX;
       downY = ev.clientY;
       downAt = performance.now();
@@ -169,6 +174,7 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
     const dy = ev.clientY - downY;
     if (!dragging && Math.hypot(dx, dy) <= TAP_SLOP) return;
     if (handlers.getZoom() <= 1.01) return;
+    canSwipe = false;
     dragging = true;
     queueTransform(
       handlers.getZoom(),
@@ -215,7 +221,19 @@ export function attachMediaGestures(target: HTMLElement, handlers: MediaGestureH
       lastTapAt = 0;
       return;
     }
-    if (performance.now() - downAt > 400) return;
+    const dx = ev.clientX - downX;
+    const dy = ev.clientY - downY;
+    const duration = performance.now() - downAt;
+    if (Math.hypot(dx, dy) > TAP_SLOP) {
+      lastTapAt = 0;
+      if (canSwipe && handlers.getZoom() <= 1.01 && duration < 700 &&
+          Math.abs(dx) >= Math.max(54, Math.min(window.innerWidth * .15, 110)) &&
+          Math.abs(dx) > Math.abs(dy) * 1.8) {
+        handlers.navigate(dx < 0 ? 1 : -1);
+      }
+      return;
+    }
+    if (duration > 400) return;
 
     const now = performance.now();
     if (

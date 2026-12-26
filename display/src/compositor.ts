@@ -49,6 +49,12 @@ export function imageUrl(item: MediaItem): string {
   return `/photos/${item.poster ?? item.file}`;
 }
 
+/** Report actual decoded pixels without loading another copy of a photo. */
+export function decodedImageSize(item: MediaItem): { width: number; height: number } | undefined {
+  const image = cache.get(imageUrl(item));
+  return image ? { width: image.naturalWidth, height: image.naturalHeight } : undefined;
+}
+
 export function loadImage(url: string): Promise<HTMLImageElement> {
   const cached = cache.get(url);
   if (cached?.complete) return Promise.resolve(cached);

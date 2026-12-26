@@ -1,0 +1,4 @@
+FSRCNN_x2.pb, unmodified trained 2x super-resolution model by Saafke.
+Source https://github.com/Saafke/FSRCNN_Tensorflow/tree/master/models
+SHA-256 366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c
+Distributed under Apache License 2.0 (see LICENSE in this directory).

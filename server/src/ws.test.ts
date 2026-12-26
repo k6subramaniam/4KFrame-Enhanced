@@ -40,7 +40,7 @@ async function seedStore(): Promise<void> {
   if (seeded) return;
   await store.initStore();
   await store.setConfig({ ...store.getConfig(), photoPeriod: 0 });
-  await store.addItem(photo('first'));
+  await store.addItem({ ...photo('first'), originalAsset: 'private.bin', originalFilename: 'private.jpg' });
   await store.addItem(photo('second'));
   slideshow.startSlideshow();
   seeded = true;
@@ -97,6 +97,8 @@ test('unauthenticated /ws display clients receive state and can use safe display
   assert.equal(initial[1]?.type, 'show');
   assert.deepEqual(initial[1]?.type === 'show' ? initial[1].items.map((item) => item.id) : [], ['first']);
 
+  assert.equal(JSON.stringify(initial[1]).includes('private.'), false);
+  hub.emitEvent({ type: 'library', items: store.listItems() });
   const event: FrameEvent = { type: 'log', level: 'info', message: 'display event visible to unauthenticated receivers' };
   hub.emitEvent(event);
   let collected = await waitForCollected(messages, 3);

@@ -20,9 +20,13 @@ RUN mkdir -p server/models/face \
 
 FROM node:22-bookworm-slim AS runtime
 # ffmpeg powers video posters/transcoding; openssl self-signs the HTTPS cert on first boot.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg openssl \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg openssl python3-venv \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# The small FSRCNN model ships with the app. All inference stays on this server.
+RUN python3 -m venv /opt/frame-ai \
+    && /opt/frame-ai/bin/pip install --no-cache-dir --only-binary=:all: numpy==1.26.4 opencv-contrib-python-headless==4.11.0.86
+ENV FRAME_AI_PYTHON=/opt/frame-ai/bin/python
 ENV NODE_ENV=production
 # Production has a 9 GB container limit; leave headroom for native media processing.
 ENV NODE_OPTIONS="--max-old-space-size=4096"
@@ -30,5 +34,6 @@ ENV FRAME_DATA_DIR=/data
 # Leave CPU capacity for playback and admin while analyzing the library.
 ENV TF_NUM_INTRAOP_THREADS=1 TF_NUM_INTEROP_THREADS=1
 COPY --from=build /app .
+RUN "$FRAME_AI_PYTHON" server/models/enhance/restore.py check
 EXPOSE 9095 9096
 CMD ["node", "server/dist/index.js"]

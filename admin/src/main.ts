@@ -3,7 +3,7 @@ import '@fontsource-variable/inter/index.css';
 import { isFavorite, playableFavorites, type PlaybackOrder, type PlaybackMediaMode, type FavoritesSort } from '@4kframe/shared';
 import type { AdminStatus, DisplayPlaybackState, FrameBackup, FrameConfig, FrameEvent, MediaItem, ProcessingJob } from '@4kframe/shared';
 import {
-  fetchItems, fetchTrash, fetchCurrent, castItem, upload, thumbUrl,
+  fetchItems, fetchTrash, fetchCurrent, castItem, thumbUrl,
   skipNext, skipPrev, getPlayback, setPaused, setHold, seekBy, seekTo, playFavorites,
   me, login, logout, type AuthState, type Playback,
   patchMediaTransforms,
@@ -14,12 +14,15 @@ import {
   createBackupSnapshot, downloadBackup, restoreBackup,
   updateFaceLabel, rescanFaces,
 } from './api.js';
+import { wireUploads } from './uploads.js';
+import { wireOptimization } from './optimization.js';
+import { wirePlaylists } from './playlists.js';
 import { faceGroups, matchedItems } from './faceGroups.js';
 import { renderMatches, wireScanControls } from './peoplePanel.js';
 import { wireDuplicates } from './duplicatesPanel.js';
 import { reviewDateCleanup, wireCalendar } from './dateCleanup.js';
 import { renderSizeMatches, setSizeScale, wireSizeFilter } from './sizeFilterUi.js';
-import { renderSettings } from './settings.js';
+import { renderSettings, syncVideoQuality } from './settings.js';
 import { ACTIVITY_RANGES, compareActivity, getMediaActivity, isActivitySort, type ActivitySort, type MediaActivityUpdate } from '@4kframe/shared';
 import { recordInteraction } from './activityClient.js';
 import { activityBadges, syncActivityInputs, updateActivityOverview, wireActivityFilters } from './activityUi.js';
@@ -134,9 +137,10 @@ const facesList = document.getElementById('faces-list') as HTMLElement | null;
 const facesKnownLabels = document.getElementById('faces-known-labels') as HTMLDataListElement | null;
 let controlsController: ControlSheetController | null = null;
 let syncExpandedFraming: (state: RemoteFramingState) => void = () => {};
-let remoteFramingStatus = '▲ zooms in, ▼ zooms out, ◀ ▶ pan.';
+const PAN_HINT = 'Arrows pan the picture. Use + and − to zoom.';
+let remoteFramingStatus = PAN_HINT;
 let lastAudibleTvVolume = 0.7;
-let videoScrubbing = false;
+let scrubItemId: string | undefined;
 /** Last usable TV video report; retained across brief network/reporting gaps so the seek bar never flickers. */
 let lastVideoPlayback: Playback | null = null;
 let tvVolumeCommitTimer: ReturnType<typeof window.setTimeout> | undefined;
@@ -488,7 +492,7 @@ function wireRemoteFraming(): void {
     () => Boolean(activeItem && activeConfig.zoom !== undefined && controlsController?.isOpen()
       && !controlsController.isExpanded() && !document.hidden),
     (button, feedback) => {
-      remoteFramingStatus = '▲ zooms in, ▼ zooms out, ◀ ▶ pan.';
+      remoteFramingStatus = PAN_HINT;
       remoteFraming.activate(button.dataset.remoteCropAction ?? '');
       if (feedback) remoteHaptic();
     });
@@ -686,11 +690,11 @@ function renderGrid(): void {
       ? `<span class="badge dur">${fmtDuration(item.durationSec)}</span>` : '';
     tile.innerHTML = '<div class="tile-visual">' +
       (hasImageThumb ? `<img loading="lazy" src="${escapeHtml(thumbUrl(item))}" alt="" />` : '<div class="ph">🎞️</div>') +
-      (item.kind === 'video'
-        ? `<span class="badge">▶ video${item.upscaleTarget ? ` · ✨ ${item.upscaleTarget.toUpperCase()}` : ''}</span>`
+      (item.transcoding || item.upscaling
+        ? `<span class="badge badge-proc">${item.transcoding ? 'Processing' : 'Upscaling'}</span>`
+        : item.kind === 'video'
+        ? `<span class="badge">▶ ${item.upscaleTarget?.toUpperCase() ?? 'video'}</span>`
         : '') +
-      (item.transcoding ? '<span class="badge badge-proc">⏳ processing</span>' : '') +
-      (item.upscaling ? '<span class="badge badge-proc">✨ upscaling</span>' : '') +
       (item.faces?.length ? `<span class="badge badge-face">☺ ${item.faces.length}</span>` : '') +
       ((item.rotation || item.flipHorizontal || item.flipVertical)
         ? `<span class="badge badge-transform">${item.rotation ?? 0}°${item.flipHorizontal ? ' ↔' : ''}${item.flipVertical ? ' ↕' : ''}</span>` : '') +
@@ -1218,12 +1222,14 @@ function wirePlaybackPreviewSocket(): void {
           // A socket snapshot can omit file sizes enriched by /api/thumbs.
           const previous = new Map(items.map(item => [item.id, item]));
           items = msg.items;
+          window.dispatchEvent(new Event('frame-quality-changed'));
           for (const item of items) {
             const old = previous.get(item.id);
             if (old && old.file === item.file) item.sizeBytes ??= old.sizeBytes;
             item.originalFilename ??= item.caption ?? item.file;
           }
           if (activeItem) activeItem = items.find((item) => item.id === activeItem?.id) ?? activeItem;
+          syncVideoQuality(settingsRoot, activeItem);
           syncPeopleLabels();
           syncMediaFilterOptions();
           renderGrid();
@@ -1235,6 +1241,7 @@ function wirePlaybackPreviewSocket(): void {
           const nextActiveItem = msg.items.find((item) => item.kind === 'video') ?? msg.items[0];
           if (nextActiveItem?.id !== activeItem?.id) lastVideoPlayback = null;
           activeItem = nextActiveItem;
+          syncVideoQuality(settingsRoot, activeItem);
           syncPlayingTileHighlight();
           syncActivityDock();
           if (nowPlayingOnly) renderGrid();
@@ -1298,6 +1305,7 @@ function estimatedPlaybackTime(playback: Playback): number {
 
 function renderVideoScrubber(playback: Playback | null): void {
   const item = activeItem;
+  const videoScrubbing = !!scrubItemId && scrubItemId === item?.id;
   const videoActive = item?.kind === 'video';
   videoScrubberRoot?.classList.toggle('hidden', !videoActive);
   if (!videoActive || !item || !videoSeekRange) return;
@@ -1325,7 +1333,7 @@ function renderVideoScrubber(playback: Playback | null): void {
 
   // Keep the whole timeline visible for the active video. A transient missing/stale
   // playback report may freeze the thumb briefly, but it must not make the UI jump.
-  videoSeekRange.disabled = duration <= 0;
+  videoSeekRange.disabled = !seekable;
   videoSeekRange.classList.toggle('temporarily-unseekable', duration > 0 && !seekable);
 
   let current = 0;
@@ -1358,38 +1366,24 @@ function renderVideoScrubber(playback: Playback | null): void {
 }
 
 async function commitVideoScrub(): Promise<void> {
-  const item = activeItem;
-  if (!videoSeekRange || item?.kind !== 'video') return;
-  const fresh = await getPlayback().catch(() => null);
-  if (fresh?.kind === 'video' && fresh.itemId === item.id && fresh.display?.itemId === item.id) {
-    lastVideoPlayback = fresh;
+  const id = scrubItemId;
+  scrubItemId = undefined;
+  if (!videoSeekRange || !id || activeItem?.id !== id) return;
+  const fraction = videoSeekRange.valueAsNumber / 1000;
+  const fresh = await getPlayback();
+  if (fresh.itemId !== id || fresh.display?.itemId !== id || !fresh.display.seekable || !(fresh.display.duration > 0)) {
+    throw new Error('The video changed or is no longer seekable.');
   }
-  const playback = fresh?.display?.itemId === item.id ? fresh : lastVideoPlayback;
-  const duration = playback?.display?.duration && playback.display.duration > 0
-    ? playback.display.duration
-    : Number(item.durationSec ?? 0);
-  if (!playback?.display || playback.kind !== 'video' || !Number.isFinite(duration) || duration <= 0) {
-    videoScrubbing = false;
-    renderVideoScrubber(playback ?? null);
-    return;
-  }
-
-  const desired = (Number(videoSeekRange.value) / 1000) * duration;
-  const current = estimatedPlaybackTime(playback);
-  const delta = desired - current;
-  if (Math.abs(delta) > 0.15) {
-    try { navigator.vibrate?.(9); } catch { /* enhancement only */ }
-    await seekBy(delta);
-  }
-  videoScrubbing = false;
+  // Relative seeks are limited to five minutes. Send the absolute time and
+  // the item that owned the gesture, just as the Now Playing timeline does.
+  await seekTo(fraction * fresh.display.duration, id);
   await syncPlayback();
-  await refreshOpsDashboard();
 }
 
 function wireVideoScrubber(): void {
   if (!videoSeekRange) return;
   videoSeekRange.addEventListener('input', () => {
-    videoScrubbing = true;
+    scrubItemId ??= activeItem?.id;
     const duration = Number(videoDuration?.dataset.seconds ?? 0);
     if (duration > 0 && videoCurrentTime) {
       videoCurrentTime.textContent = formatPlaybackTime((Number(videoSeekRange.value) / 1000) * duration);
@@ -1397,11 +1391,14 @@ function wireVideoScrubber(): void {
   });
   videoSeekRange.addEventListener('change', () => {
     void commitVideoScrub().catch((error: Error) => {
-      videoScrubbing = false;
+      renderVideoScrubber(lastVideoPlayback);
       toast('Seek failed: ' + error.message, { error: true });
     });
   });
-  videoSeekRange.addEventListener('pointercancel', () => { videoScrubbing = false; });
+  videoSeekRange.addEventListener('pointercancel', () => {
+    scrubItemId = undefined;
+    renderVideoScrubber(lastVideoPlayback);
+  });
 }
 
 
@@ -1481,7 +1478,7 @@ function renderFaceOverlay(timeSec: number): void {
 
 async function seekToFace(timestampSec: number): Promise<void> {
   if (!activeItem || activeItem.kind !== 'video') return;
-  await seekTo(timestampSec);
+  await seekTo(timestampSec, activeItem.id);
   if (facesPreview) {
     facesPreview.currentTime = Math.max(0, timestampSec);
     renderFaceOverlay(facesPreview.currentTime);
@@ -2039,6 +2036,7 @@ async function refresh(): Promise<void> {
   if (nowPlayingOnly) renderGrid();
   renderedCropPreviewItemId = activeItem?.id;
   syncExpandedFraming = await renderSettings(settingsRoot, current.data, activeItem);
+  syncVideoQuality(settingsRoot, activeItem);
   await renderPhonePreview();
   renderFacesPanel();
   syncTvVolumeControl();
@@ -2164,6 +2162,16 @@ function wireFavorites(): void {
 }
 
 function wireBulkActions(): void {
+  wireOptimization(() => items);
+  wirePlaylists({
+    selection: () => [...selectedMediaIds],
+    saved: () => el('clear-selection').click(),
+    choose: () => {
+      navigate('library');
+      if (!selectionMode) el('media-select').click();
+    },
+    playing: () => { navigate('remote'); void syncPlayback(); },
+  });
   const visibleIds = () => displayed.map(item => item.id);
   document.getElementById('select-visible')?.addEventListener('click', () => {
     const ids = visibleIds();
@@ -2414,31 +2422,9 @@ function wireCast(): void {
   initCastSender(sync);
 }
 
-async function handleUpload(files: FileList | File[]): Promise<void> {
-  const drop = document.getElementById('drop') as HTMLElement;
-  drop.classList.add('busy');
-  drop.dataset.status = 'Uploading…';
-  try {
-    const result = await upload(files, (p) => { drop.dataset.status = `Uploading ${Math.round(p * 100)}%`; });
-    await refresh();
-    if (result.errors?.length) {
-      for (const e of result.errors) {
-        toast(`${e.filename || 'File'} could not be added: ${e.error}`, { error: true });
-      }
-    }
-    if (result.added.length) {
-      toast(`Added ${result.added.length} item${result.added.length === 1 ? '' : 's'}.`);
-    }
-  } catch (err) {
-    toast(`Upload failed: ${(err as Error).message}`, { error: true });
-  } finally {
-    drop.classList.remove('busy');
-  }
-}
-
 /**
  * Live Cast: push a freshly-captured photo/clip to the frame for a few seconds without it
- * joining the library. Deliberately separate from wireUpload() (which adds to the library)
+ * joining the library. Deliberately separate from wireUploads() (which adds to the library)
  * and wireCast() (which casts an existing item).
  */
 function wireLiveCast(): void {
@@ -2495,33 +2481,13 @@ function wireLiveCast(): void {
   });
 }
 
-function wireUpload(): void {
-  const drop = document.getElementById('drop') as HTMLElement;
-  const file = document.getElementById('file') as HTMLInputElement;
-  file.addEventListener('change', async () => {
-    if (file.files?.length) await handleUpload(file.files);
-    file.value = ''; // allow re-selecting the same file
-  });
-  ['dragover', 'dragenter'].forEach((e) =>
-    drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add('over'); }),
-  );
-  ['dragleave', 'drop'].forEach((e) =>
-    drop.addEventListener(e, () => drop.classList.remove('over')),
-  );
-  drop.addEventListener('drop', async (ev) => {
-    ev.preventDefault();
-    const files = (ev as DragEvent).dataTransfer?.files;
-    if (files?.length) await handleUpload(files);
-  });
-}
-
 let started = false;
 async function start(): Promise<void> {
   if (!started) {
     started = true;
     wireCast();
     wireOpsDashboard();
-    wireUpload();
+    wireUploads(refresh);
     wireLiveCast();
     wirePlayback();
     wireVideoScrubber();
@@ -2571,6 +2537,32 @@ async function start(): Promise<void> {
   }
 }
 
+// Display login always returns to the local player. Preserve only its remote options.
+// Google signs in via an intermediate redirect, so remember the choice for this tab.
+const displayReturnKey = '4kframe.displayLogin';
+function displayDestination(): string | undefined {
+  const query = new URLSearchParams(location.search);
+  if (query.get('display') !== '1') {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(displayReturnKey) ?? 'null');
+      if (!pending || Date.now() >= pending.expires) return;
+      for (const [key, value] of new URLSearchParams(pending.options)) query.set(key, value);
+    } catch { return; }
+  }
+  const options = new URLSearchParams();
+  for (const key of ['remote', 'pad', 'dpad', 'controls']) {
+    if (query.has(key)) options.set(key, query.get(key)!);
+  }
+  return options.toString() ? '/?' + options : '/';
+}
+function returnToDisplay(): boolean {
+  const destination = displayDestination();
+  if (!destination) return false;
+  try { sessionStorage.removeItem(displayReturnKey); } catch { /* Optional storage. */ }
+  location.replace(destination);
+  return true;
+}
+
 function showLogin(auth: AuthState): void {
   const overlay = document.getElementById('login') as HTMLElement;
   const form = document.getElementById('login-form') as HTMLFormElement;
@@ -2592,11 +2584,25 @@ function showLogin(auth: AuthState): void {
   else if (oauthError === 'login') err.textContent = 'Google sign-in failed — please try again.';
 
   overlay.classList.remove('hidden');
+  const destination = displayDestination();
+  if (destination) {
+    form.querySelector('h2')!.textContent = 'Sign in to 4KFrame';
+    if (submit) submit.textContent = 'Return to playback';
+    google?.addEventListener('click', () => {
+      try {
+        sessionStorage.setItem(displayReturnKey, JSON.stringify({
+          expires: Date.now() + 600_000, options: destination.slice(2),
+        }));
+      } catch { /* The user can return to the player manually. */ }
+    });
+  }
   if (methods.password) pw.focus();
+  else if (methods.google) google?.focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     err.textContent = '';
     if (await login(pw.value)) {
+      if (returnToDisplay()) return;
       overlay.classList.add('hidden');
       wireLogout(true);
       await start();
@@ -2627,6 +2633,7 @@ async function init(): Promise<void> {
     showLogin(auth);
     return;
   }
+  if (returnToDisplay()) return;
   wireLogout(auth.required && auth.authed);
   await start();
 }

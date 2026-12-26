@@ -9,11 +9,13 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { buildFilename, VIDEO_UPSCALE_TARGETS, type MediaItem, type VideoUpscaleTarget } from '@4kframe/shared';
+import { assetPath } from './assets.js';
+import { enhance, fitBox, getQuality, type Quality } from './quality.js';
 import { MEDIA_DIR } from '../env.js';
-import { run, videoProcessingAvailable } from './video.js';
+import { probe, run, videoProcessingAvailable } from './video.js';
 import { clearInterruptedUpscales, getItem, listItems, listTrashItems, updateItem } from '../store.js';
 import { hub } from '../hub.js';
-import { refresh } from '../slideshow.js';
+import { getCurrent, refresh } from '../slideshow.js';
 import {
   cancelQueuedProcessingJob,
   createProcessingJob,
@@ -23,19 +25,29 @@ import {
 import { invalidateStorageCache } from '../storage.js';
 
 let chain: Promise<void> = Promise.resolve();
+// Trash restoration creates a new record with the same id. An old job must never
+// commit its result or cancel the replacement's work.
+const queuedOwners = new Map<string, MediaItem>();
 
 /** Queue a flagged video for background compatibility transcoding (no-op otherwise). */
 export function enqueueTranscode(item: MediaItem): string | null {
   if (!item.transcoding) return null;
   const job = createProcessingJob('transcode', item.id, item.originalFilename ?? item.file);
+  queuedOwners.set(job.id, item);
   chain = chain.then(async () => {
-    if (getProcessingJob(job.id)?.state === 'cancelled') return;
+    queuedOwners.delete(job.id);
+    if (job.state !== 'queued') return;
+    if (getItem(item.id) !== item) {
+      setProcessingJobState(job.id, 'failed', 'Media removed or replaced.');
+      return;
+    }
     setProcessingJobState(job.id, 'running');
     try {
       const error = await transcodeOne(item);
+      if (!error && getItem(item.id) === item) await queueAutomaticQuality(item);
       setProcessingJobState(job.id, error ? 'failed' : 'completed', error ?? undefined);
     } catch (error) {
-      await updateItem(item.id, { transcoding: false });
+      if (getItem(item.id) === item) await updateItem(item.id, { transcoding: false });
       setProcessingJobState(job.id, 'failed', (error as Error).message);
     }
   }).catch(() => undefined);
@@ -44,27 +56,20 @@ export function enqueueTranscode(item: MediaItem): string | null {
 
 async function transcodeOne(item: MediaItem): Promise<string | null> {
   if (!(await videoProcessingAvailable())) {
-    await updateItem(item.id, { transcoding: false });
+    if (getItem(item.id) === item) await updateItem(item.id, { transcoding: false });
     return 'ffmpeg video processing is unavailable';
   }
 
-  const srcPath = path.join(MEDIA_DIR, item.file);
-  const outName = `h264.${buildFilename(item.id, item.width, item.height, 'mp4')}`;
-  const outPath = path.join(MEDIA_DIR, outName);
-
-  let scale = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
-  if (item.width > 0 && item.height > 0) {
-    let w = item.width;
-    let h = item.height;
-    const s = Math.min(3840 / w, 2160 / h, 1);
-    w = Math.floor((w * s) / 2) * 2;
-    h = Math.floor((h * s) / 2) * 2;
-    scale = `scale=${w}:${h}`;
-  }
+  const srcPath = assetPath(item.file);
+  const { width, height } = fitBox(item.width, item.height, '4k', false);
+  const outName = 'h264.' + buildFilename(item.id, width, height, 'mp4');
+  const outPath = assetPath(outName);
+  if (srcPath === outPath) throw new Error('Cannot overwrite the source video.');
+  const scale = item.width && item.height ? 'scale=' + width + ':' + height : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
 
   hub.emitEvent({ type: 'log', level: 'info', message: `Transcoding ${item.file}…` });
   const { code } = await run('ffmpeg', [
-    '-y', '-i', srcPath,
+    '-y', '-nostdin', '-v', 'error', '-threads', '2', '-i', srcPath, '-threads', '2', '-filter_threads', '2',
     '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
     '-vf', scale,
     '-c:a', 'aac', '-b:a', '192k',
@@ -72,16 +77,25 @@ async function transcodeOne(item: MediaItem): Promise<string | null> {
     outPath,
   ]);
 
-  if (code !== 0) {
+  const encoded = code === 0 ? await probe(outPath) : null;
+  if (!encoded?.width || !encoded.height || !encoded.durationSec) {
     await fs.rm(outPath).catch(() => undefined);
-    await updateItem(item.id, { transcoding: false });
+    if (getItem(item.id) === item) await updateItem(item.id, { transcoding: false });
     hub.emitEvent({ type: 'log', level: 'warn', message: `Transcode failed for ${item.file}; serving original.` });
     return 'transcode failed';
   }
 
-  const oldFile = item.file;
-  await updateItem(item.id, { file: outName, transcoding: false });
-  if (oldFile !== outName) await fs.rm(path.join(MEDIA_DIR, oldFile)).catch(() => undefined);
+  const playbackBytes = (await fs.stat(outPath)).size;
+  if (getItem(item.id) !== item) {
+    await fs.rm(outPath, { force: true });
+    return 'video removed during conversion';
+  }
+  await updateItem(item.id, {
+    originalAsset: item.originalAsset ?? item.file,
+    sourceWidth: item.sourceWidth ?? item.width, sourceHeight: item.sourceHeight ?? item.height,
+    width: encoded.width, height: encoded.height, durationSec: encoded.durationSec,
+    file: outName, playbackBytes, transcoding: false,
+  });
 
   refresh();
   invalidateStorageCache();
@@ -96,16 +110,8 @@ function targetDimensions(
   target: VideoUpscaleTarget,
 ): { width: number; height: number } | null {
   if (!(width > 0) || !(height > 0)) return null;
-  const landscape = width >= height;
-  const box = target === '4k'
-    ? (landscape ? { width: 3840, height: 2160 } : { width: 2160, height: 3840 })
-    : (landscape ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 });
-  const scale = Math.min(box.width / width, box.height / height);
-  if (!Number.isFinite(scale) || scale <= 1.001) return null;
-  return {
-    width: Math.max(2, Math.floor((width * scale) / 2) * 2),
-    height: Math.max(2, Math.floor((height * scale) / 2) * 2),
-  };
+  const dims = fitBox(width, height, target, true);
+  return dims.width > width && dims.height > height ? dims : null;
 }
 
 function upscaleOutputName(id: string, target: VideoUpscaleTarget, dims: { width: number; height: number }): string {
@@ -116,7 +122,7 @@ function upscaleOutputName(id: string, target: VideoUpscaleTarget, dims: { width
  * Video jobs and their queue live only in memory, so a restart mid-job used to leave the
  * video flagged as processing forever: left out of the slideshow and refusing a new upscale.
  * Run once at startup, before anything queues new work:
- *  - interrupted upscales are cleared (the target was never stored, so they can't be resumed)
+ *  - interrupted enhancements resume from their saved recipe. Older ones without settings are cleared
  *    and any half-written output file of theirs is removed; the video keeps its current file
  *    and can be upscaled again;
  *  - interrupted compatibility transcodes are queued again, since they always use one recipe.
@@ -125,9 +131,14 @@ export async function recoverInterruptedVideoJobs(): Promise<{ upscales: string[
   const interrupted = await clearInterruptedUpscales();
   if (interrupted.length) {
     const referenced = new Set([...listItems(), ...listTrashItems()].flatMap((item) => [
-      item.file, item.preview, item.thumb, item.poster, item.upscaleSourceFile,
+      item.file, item.preview, item.thumb, item.poster, item.upscaleSourceFile, item.originalAsset,
     ].filter(Boolean) as string[]));
     for (const item of interrupted) {
+      if (item.pendingQuality) {
+        await fs.rm(assetPath(temporaryName(item)), { force: true });
+        const active = getItem(item.id);
+        if (active) await enqueueUpscale(active, item.pendingQuality.target, item.pendingQuality.quality);
+      }
       for (const name of partialUpscaleNames(item)) {
         if (referenced.has(name)) continue;
         await fs.rm(path.join(MEDIA_DIR, name), { force: true }).catch(() => undefined);
@@ -137,7 +148,7 @@ export async function recoverInterruptedVideoJobs(): Promise<{ upscales: string[
     hub.emitEvent({
       type: 'log',
       level: 'warn',
-      message: `A restart interrupted ${interrupted.length} video upscale(s); those videos play as before and can be upscaled again.`,
+      message: `Recovered ${interrupted.length} interrupted enhancement(s).`,
     });
   }
   const transcodes = listItems().filter((item) => item.kind === 'video' && item.transcoding);
@@ -166,138 +177,132 @@ export interface UpscaleQueueResult {
   error?: string;
 }
 
+export async function queueAutomaticQuality(item: MediaItem): Promise<void> {
+  const settings = await getQuality();
+  if (item.kind === 'photo' ? settings.photos : settings.videos) {
+    await enqueueUpscale(item, settings.target, settings.quality);
+  }
+}
+
+export async function processUpload(item: MediaItem): Promise<void> {
+  if (item.transcoding) enqueueTranscode(item);
+  else await queueAutomaticQuality(item);
+}
+
+export function eligibleForQuality(item: MediaItem, target: VideoUpscaleTarget): boolean {
+  return !item.transcoding && !item.upscaling && !!targetDimensions(item.width, item.height, target);
+}
+
+function temporaryName(item: MediaItem): string {
+  return '.enhancing-' + item.id + (item.kind === 'photo' ? '.jpg' : '.mp4');
+}
+
 export async function enqueueUpscale(
   item: MediaItem,
   target: VideoUpscaleTarget,
+  quality: Quality = 'high',
+  announce = true,
 ): Promise<UpscaleQueueResult> {
-  if (item.kind !== 'video') return { queued: false, error: 'only videos can be upscaled' };
-  if (item.transcoding || item.upscaling) return { queued: false, error: 'video is already processing' };
-  if (!(await videoProcessingAvailable())) return { queued: false, error: 'ffmpeg video processing is unavailable' };
-
-  const sourceWidth = item.upscaleSourceWidth ?? item.width;
-  const sourceHeight = item.upscaleSourceHeight ?? item.height;
-  if (!targetDimensions(sourceWidth, sourceHeight, target)) {
-    return { queued: false, error: `source already meets or exceeds the ${target === '4k' ? '4K' : '1080p'} target` };
+  if (item.transcoding || item.upscaling) return { queued: false, error: 'media already processing' };
+  if (item.upscaleTarget === target && item.enhancement === quality) return { queued: false, error: 'already enhanced' };
+  const width = item.upscaleSourceWidth ?? item.width;
+  const height = item.upscaleSourceHeight ?? item.height;
+  const dims = targetDimensions(width, height, target);
+  if (!dims) return { queued: false, error: 'source already meets the target' };
+  const sourceFile = item.upscaleSourceFile ?? item.file;
+  // Store the intent before queuing so a restart can recreate this exact job.
+  if (getItem(item.id) !== item || !await updateItem(item.id, { upscaling: true, pendingQuality: { target, quality } })) {
+    return { queued: false, error: 'media no longer exists' };
   }
-
-  await updateItem(item.id, { upscaling: true });
-  hub.emitEvent({ type: 'library', items: listItems() });
   const job = createProcessingJob('upscale', item.id, item.originalFilename ?? item.file, target);
-  chain = chain
-    .then(async () => {
-      if (getProcessingJob(job.id)?.state === 'cancelled') return;
-      setProcessingJobState(job.id, 'running');
-      try {
-        const error = await upscaleOne(item.id, target);
-        setProcessingJobState(job.id, error ? 'failed' : 'completed', error ?? undefined);
-      } catch (error) {
-        await updateItem(item.id, { upscaling: false });
-        setProcessingJobState(job.id, 'failed', (error as Error).message);
-        hub.emitEvent({ type: 'library', items: listItems() });
-        hub.emitEvent({ type: 'log', level: 'error', message: `Upscale failed: ${(error as Error).message}` });
+  job.quality = quality;
+  if (announce) hub.emitEvent({ type: 'library', items: listItems() });
+  queuedOwners.set(job.id, item);
+  chain = chain.then(async () => {
+    queuedOwners.delete(job.id);
+    if (job.state !== 'queued') return;
+    if (getItem(item.id) !== item) {
+      setProcessingJobState(job.id, 'failed', 'Media removed or replaced.');
+      return;
+    }
+    setProcessingJobState(job.id, 'running');
+    try {
+      const outPath = assetPath(temporaryName(item));
+      const bytes = await enhance(item, assetPath(sourceFile), outPath, target, dims, quality);
+      const latest = getItem(item.id);
+      if (latest !== item || !latest.upscaling) throw new Error('Media changed during processing.');
+      const name = 'enhanced-' + target + '-' + quality + '.' + buildFilename(item.id, dims.width, dims.height,
+        item.kind === 'photo' ? 'jpg' : 'mp4');
+      const old = latest.file;
+      await fs.rename(outPath, assetPath(name));
+      const committed = getItem(item.id) === item && await updateItem(item.id, {
+        file: name, width: dims.width, height: dims.height, playbackBytes: bytes,
+        upscaling: false, pendingQuality: undefined, upscaleTarget: target, enhancement: quality,
+        upscaleSourceFile: sourceFile, upscaleSourceWidth: width, upscaleSourceHeight: height,
+      });
+      if (!committed) {
+        await fs.rm(assetPath(name), { force: true });
+        throw new Error('Media was removed.');
       }
-    })
-    .catch(() => undefined);
+      await discardDerivative(old, item);
+      setProcessingJobState(job.id, 'completed');
+    } catch (error) {
+      // A failed job is retryable immediately. Release its claim before publishing that state.
+      await fs.rm(assetPath(temporaryName(item)), { force: true }).catch(() => undefined);
+      if (getItem(item.id) === item) await updateItem(item.id, { upscaling: false, pendingQuality: undefined });
+      setProcessingJobState(job.id, 'failed', (error as Error).message);
+    } finally {
+      invalidateStorageCache();
+      hub.emitEvent({ type: 'library', items: listItems() });
+    }
+  }).catch(error => setProcessingJobState(job.id, 'failed', String(error))).then(() => undefined);
   return { queued: true };
 }
 
-async function upscaleOne(id: string, target: VideoUpscaleTarget): Promise<string | null> {
-  const item = getItem(id);
-  if (!item || item.kind !== 'video') return 'video no longer exists';
-
-  let sourceFile = item.upscaleSourceFile ?? item.file;
-  let sourceWidth = item.upscaleSourceWidth ?? item.width;
-  let sourceHeight = item.upscaleSourceHeight ?? item.height;
-  let sourcePath = path.join(MEDIA_DIR, sourceFile);
-
-  try {
-    await fs.access(sourcePath);
-  } catch {
-    sourceFile = item.file;
-    sourceWidth = item.width;
-    sourceHeight = item.height;
-    sourcePath = path.join(MEDIA_DIR, sourceFile);
+// A running player can still request additional byte ranges from its previous URL.
+const retiredVideos = new Set<string>();
+hub.onEvent(event => {
+  if (event.type !== 'show' || !retiredVideos.size) return;
+  for (const name of retiredVideos) {
+    retiredVideos.delete(name);
+    void discardDerivative(name);
   }
+});
 
-  const dims = targetDimensions(sourceWidth, sourceHeight, target);
-  if (!dims) {
-    await updateItem(id, { upscaling: false });
-    hub.emitEvent({ type: 'library', items: listItems() });
-    return 'source already meets target';
+async function discardDerivative(name: string, item?: MediaItem) {
+  if (!name.startsWith('enhanced-') && !name.startsWith('upscaled-')) return;
+  if (item?.kind === 'video' && getCurrent().some(current => current.id === item.id)) {
+    retiredVideos.add(name);
+    return;
   }
+  if ([...listItems(), ...listTrashItems()].some(row =>
+    [row.file, row.thumb, row.poster, row.preview, row.upscaleSourceFile, row.originalAsset].includes(name))) return;
+  await fs.rm(assetPath(name), { force: true }).catch(() => undefined);
+}
 
-  const outName = upscaleOutputName(item.id, target, dims);
-  const outPath = path.join(MEDIA_DIR, outName);
-  hub.emitEvent({
-    type: 'log',
-    level: 'info',
-    message: `Upscaling ${sourceFile} to ${dims.width}×${dims.height} (${target})…`,
+export async function restorePlayback(item: MediaItem): Promise<boolean> {
+  if (!item.upscaleSourceFile || item.upscaling || item.transcoding) return false;
+  const old = item.file;
+  const base = item.upscaleSourceFile;
+  const { size } = await fs.stat(assetPath(base));
+  if (item.file !== old || item.upscaling || getItem(item.id) !== item) return false;
+  await updateItem(item.id, {
+    file: base, width: item.upscaleSourceWidth ?? item.width, height: item.upscaleSourceHeight ?? item.height,
+    playbackBytes: size, upscaleTarget: undefined, enhancement: undefined,
+    upscaleSourceFile: undefined, upscaleSourceWidth: undefined, upscaleSourceHeight: undefined,
   });
-
-  const { code } = await run('ffmpeg', [
-    '-y', '-i', sourcePath,
-    '-c:v', 'libx264',
-    '-preset', 'medium',
-    '-crf', '18',
-    '-profile:v', 'high',
-    '-pix_fmt', 'yuv420p',
-    '-vf', `scale=${dims.width}:${dims.height}:flags=lanczos,unsharp=5:5:0.35:3:3:0.0`,
-    '-c:a', 'aac', '-b:a', '192k',
-    '-movflags', '+faststart',
-    outPath,
-  ]);
-
-  if (code !== 0) {
-    await fs.rm(outPath).catch(() => undefined);
-    await updateItem(id, { upscaling: false });
-    hub.emitEvent({ type: 'library', items: listItems() });
-    hub.emitEvent({ type: 'log', level: 'warn', message: `Upscale failed for ${sourceFile}; keeping current video.` });
-    return 'upscale failed';
-  }
-
-  const latest = getItem(id);
-  if (!latest) {
-    await fs.rm(outPath).catch(() => undefined);
-    return 'video removed during upscale';
-  }
-
-  const preservedSourceFile = latest.upscaleSourceFile ?? sourceFile;
-  const preservedSourceWidth = latest.upscaleSourceWidth ?? sourceWidth;
-  const preservedSourceHeight = latest.upscaleSourceHeight ?? sourceHeight;
-  const oldDisplayFile = latest.file;
-
-  await updateItem(id, {
-    file: outName,
-    width: dims.width,
-    height: dims.height,
-    upscaling: false,
-    upscaleTarget: target,
-    upscaleSourceFile: preservedSourceFile,
-    upscaleSourceWidth: preservedSourceWidth,
-    upscaleSourceHeight: preservedSourceHeight,
-  });
-
-  if (oldDisplayFile !== preservedSourceFile && oldDisplayFile !== outName) {
-    await fs.rm(path.join(MEDIA_DIR, oldDisplayFile)).catch(() => undefined);
-  }
-
+  await discardDerivative(old, item);
   invalidateStorageCache();
-  refresh();
   hub.emitEvent({ type: 'library', items: listItems() });
-  hub.emitEvent({
-    type: 'log',
-    level: 'info',
-    message: `Upscale complete: ${sourceFile} → ${dims.width}×${dims.height}.`,
-  });
-  return null;
+  return true;
 }
 
 export async function cancelVideoProcessingJob(jobId: string): Promise<{ ok: boolean; error?: string }> {
   const job = cancelQueuedProcessingJob(jobId);
   if (!job) return { ok: false, error: 'only queued jobs can be cancelled' };
   const item = getItem(job.mediaId);
-  if (item) {
-    await updateItem(job.mediaId, job.kind === 'transcode' ? { transcoding: false } : { upscaling: false });
+  if (item && queuedOwners.get(jobId) === item) {
+    await updateItem(job.mediaId, job.kind === 'transcode' ? { transcoding: false } : { upscaling: false, pendingQuality: undefined });
     hub.emitEvent({ type: 'library', items: listItems() });
   }
   return { ok: true };
@@ -309,7 +314,7 @@ export async function retryVideoProcessingJob(jobId: string): Promise<{ ok: bool
     return { ok: false, error: 'only failed or cancelled jobs can be retried' };
   }
   const item = getItem(previous.mediaId);
-  if (!item || item.kind !== 'video') return { ok: false, error: 'video no longer exists' };
+  if (!item || item.upscaling || item.transcoding) return { ok: false, error: 'Media unavailable or busy' };
 
   if (previous.kind === 'transcode') {
     const updated = await updateItem(item.id, { transcoding: true });
@@ -320,6 +325,6 @@ export async function retryVideoProcessingJob(jobId: string): Promise<{ ok: bool
   }
 
   if (!previous.target) return { ok: false, error: 'upscale target is missing' };
-  const result = await enqueueUpscale(item, previous.target);
+  const result = await enqueueUpscale(item, previous.target, previous.quality);
   return result.queued ? { ok: true } : { ok: false, error: result.error };
 }

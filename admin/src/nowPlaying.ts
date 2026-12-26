@@ -653,7 +653,7 @@ export function wireNowPlaying(actions: RemoteActions) {
       if (latest.itemId !== id || latest.display?.itemId !== id || !latest.display.seekable) {
         throw new Error('The video changed or is no longer seekable.');
       }
-      await seekTo(seconds);
+      await seekTo(seconds, id);
     });
   });
   scrub.addEventListener('pointercancel', () => { scrubId = undefined; paintTimeline(); });

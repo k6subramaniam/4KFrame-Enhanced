@@ -37,7 +37,7 @@
       .tile img { width:100%; height:100%; object-fit:cover; display:block; }
       .tile .ph { width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:2rem; background:#11151c; }
       .tile .badge { position:absolute; top:.4rem; left:.4rem; background:rgba(0,0,0,.65); border-radius:.4rem; padding:.1rem .4rem; font-size:.7rem; }
-      .tile .badge-proc { top:auto; bottom:.4rem; left:.4rem; background:rgba(76,141,255,.85); }
+      .tile .badge-proc { background:#14559c; font-size:.65rem; padding:.15rem .22rem; }
       .tile .badge-face { top:2rem; background:rgba(44,182,125,.85); }
       .tile .badge.dur { top:auto; bottom:.4rem; right:.4rem; left:auto; font-variant-numeric:tabular-nums; }
       /* Both tile controls keep a small visual badge but a full 44x44 hit area, so they
@@ -288,6 +288,31 @@
       <div id="start-message" role="status"><p>Connecting to your frame…</p>
         <button id="retry-start" type="button" hidden>Try again</button>
       </div>
+      <section id="upload-queue" aria-label="Uploads" hidden>
+        <div><strong role="status"></strong><button type="button" hidden>Done</button></div>
+        <div data-current></div>
+        <progress aria-label="Current upload" max="1" value="0"></progress>
+        <ul></ul>
+      </section>
+      <dialog id="playlist-editor" aria-labelledby="playlist-heading">
+        <form>
+          <h2 id="playlist-heading"></h2>
+          <label class="field" data-name>Playlist name<input name="title" maxlength="80" required autocomplete="off"></label>
+          <fieldset>
+            <legend>Start playback</legend>
+            <label class="field">Time<input name="time" type="time" required></label>
+            <label class="field">Time zone<select name="zone"></select></label>
+            <div data-days></div>
+            <p class="muted">Playback starts weekly on the selected days and replaces the current queue.</p>
+          </fieldset>
+          <p role="alert"></p>
+          <div class="row">
+            <button type="button" data-cancel>Cancel</button>
+            <button type="button" data-stop>Clear schedule</button>
+            <button type="submit">Save</button>
+          </div>
+        </form>
+      </dialog>
       <div id="mini-player" hidden></div>
       <section id="now-playing-page" data-view="remote" aria-label="Remote" hidden></section>
       <section id="more-page" data-view="more" hidden>
@@ -301,6 +326,13 @@
           <button id="show-dates"><span data-symbol="calendar-days"></span>Clean up by date</button>
           <button id="show-duplicates"><span data-symbol="copy"></span>Duplicates</button>
         </div>
+
+      <details id="playlists">
+        <summary>Playlists &amp; schedules</summary>
+        <p class="muted">Select items in Library and choose Save playlist. Scheduled starts replace the current queue.</p>
+        <div data-lists></div>
+        <button type="button" data-select>Choose media</button>
+      </details>
 
       <!-- On phones the drop zone, Live Cast and the settings launcher share one row of
            buttons instead of three stacked blocks. controlSheet.ts adds the launcher here. -->
@@ -322,6 +354,28 @@
         </div>
       </section>
       </div>
+
+      <details id="optimization">
+        <summary>Media quality &amp; originals</summary>
+        <fieldset data-quality-fields disabled>
+          <legend>Auto-optimize new uploads</legend>
+          <label><input type="checkbox" data-quality-photos> Photos</label>
+          <label><input type="checkbox" data-quality-videos> Videos</label>
+          <label>Resolution<select data-quality-target><option value="1080p">1080p</option><option value="4k">4K</option></select></label>
+          <label>Enhancement<select data-quality-level><option value="standard">Standard</option><option value="high">High</option><option value="ai">AI</option></select></label>
+        </fieldset>
+        <p data-quality-hint></p>
+        <p>Playback copies keep their aspect ratio. Files already at or above the target are skipped. Originals from new uploads stay available.</p>
+        <div class="row">
+          <button type="button" data-quality-save disabled>Save settings</button>
+          <button type="button" data-quality-batch disabled>Optimize existing library</button>
+        </div>
+        <p role="status" data-quality-status>Loading…</p>
+        <h3>Source and playback quality</h3>
+        <input type="search" aria-label="Search quality by filename" placeholder="Find a photo or video" data-quality-search>
+        <div data-quality-list></div>
+        <footer><button type="button" data-quality-prev>Previous</button><span data-quality-page></span><button type="button" data-quality-next>Next</button></footer>
+      </details>
 
       <section id="ops-dashboard" class="ops-dashboard" aria-label="Frame operations dashboard">
         <div class="ops-head">
@@ -416,12 +470,12 @@
                thumb slid off an arrow, and it snaps the TV back to full frame. -->
           <div class="remote-framing-head"><strong>Frame position</strong><small>Hold to adjust</small><button type="button" class="remote-framing-reset" data-remote-crop-action="reset" aria-label="Reset zoom and pan to center" disabled>◎ Reset</button></div>
           <div class="remote-framing-body">
-            <div class="remote-pan-keys" role="group" aria-label="Up and down zoom, left and right pan">
-              <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in (up arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+            <div class="remote-pan-keys" role="group" aria-label="Pan the picture">
+              <button type="button" data-remote-crop-action="pan-up" aria-label="Pan up" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
               <button type="button" data-remote-crop-action="pan-left" aria-label="Pan left" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
               <span class="remote-pan-center" aria-hidden="true"></span>
               <button type="button" data-remote-crop-action="pan-right" aria-label="Pan right" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-              <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out (down arrow)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" data-remote-crop-action="pan-down" aria-label="Pan down" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
             </div>
             <div class="remote-zoom-keys" role="group" aria-label="Zoom rocker">
               <button type="button" data-remote-crop-action="zoom-in" aria-label="Zoom in" disabled><span aria-hidden="true">+</span></button>
@@ -429,7 +483,7 @@
               <button type="button" data-remote-crop-action="zoom-out" aria-label="Zoom out" disabled><span aria-hidden="true">−</span></button>
             </div>
           </div>
-          <div id="remote-framing-status" class="muted" role="status">▲ zooms in, ▼ zooms out, ◀ ▶ pan.</div>
+          <div id="remote-framing-status" class="muted" role="status">Arrows pan the picture. Use + and − to zoom.</div>
         </section>
         <nav id="remote-transport" aria-label="Remote media navigation">
           <button id="remote-prev" class="handheld-key" type="button" aria-label="Previous media" data-label="Previous" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v14H4zM20 5 8 12l12 7z"/></svg></button>
@@ -754,6 +808,7 @@
       </div>
       <div id="bulk-toolbar" role="toolbar" aria-label="Selected media actions">
         <button id="bulk-queue" type="button" class="frame-primary" data-requires-selection disabled><span data-symbol="list-plus"></span>Add to queue</button>
+        <button id="bulk-playlist" type="button" data-requires-selection disabled><span data-symbol="list-music"></span>Save playlist</button>
         <button id="bulk-favorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Favorite</button>
         <button id="bulk-unfavorite" type="button" data-requires-selection disabled><span data-symbol="star"></span>Unfavorite</button>
         <button id="bulk-play" type="button" data-requires-selection disabled><span data-symbol="play"></span>Play</button>

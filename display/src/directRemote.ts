@@ -175,3 +175,48 @@ export function wireRingCursor(
     select(held);
   });
 }
+
+/**
+ * Navigate visible rows in the frame's logical orientation. offset coordinates
+ * ignore the frame's CSS rotation, flips and the settings panel's scroll offset.
+ */
+export function adjacentControl(
+  list: HTMLElement[], active: HTMLElement, direction: Exclude<Button, 'centre'>,
+): HTMLElement | undefined {
+  if (!list.includes(active)) return list[0];
+  function center(el: HTMLElement) {
+    let x = el.offsetWidth / 2;
+    let y = el.offsetHeight / 2;
+    for (let node: HTMLElement | null = el; node; node = node.offsetParent as HTMLElement | null) {
+      x += node.offsetLeft;
+      y += node.offsetTop;
+    }
+    return { x, y };
+  }
+  const origin = center(active);
+  const horizontal = direction === 'left' || direction === 'right';
+  const sign = direction === 'right' || direction === 'down' ? 1 : -1;
+  let best: HTMLElement | undefined;
+  let bestRow = Infinity;
+  let bestDistance = Infinity;
+  let oneRow = true;
+  for (const el of list) {
+    if (el === active) continue;
+    const point = center(el);
+    const dx = point.x - origin.x;
+    const dy = point.y - origin.y;
+    const sameRow = Math.abs(dy) < Math.min(active.offsetHeight, el.offsetHeight) / 2;
+    if (!sameRow) oneRow = false;
+    if (horizontal !== sameRow || sign * (horizontal ? dx : dy) <= 0) continue;
+    const row = horizontal ? 0 : Math.abs(dy);
+    const distance = Math.abs(dx);
+    if (row < bestRow - 3 || (Math.abs(row - bestRow) <= 3 && distance < bestDistance)) {
+      best = el;
+      bestRow = row;
+      bestDistance = distance;
+    }
+  }
+  // A single row may also be traversed with the vertical pair.
+  if (!horizontal && oneRow) return list[list.indexOf(active) + sign];
+  return best;
+}

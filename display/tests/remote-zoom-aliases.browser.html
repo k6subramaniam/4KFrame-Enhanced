@@ -180,6 +180,13 @@
         const back = () => press({ key: 'Escape' }, document.activeElement);
         back();
         assert(pad.hidden && !hidden(), 'Dock must replace the pinned wheel');
+        press({ keyCode: 179 }, document.activeElement);
+        assert(!document.getElementById('public-control-panel').hidden, 'Pinned wheel centre must open Settings');
+        back();
+        press({ keyCode: 228 }, document.activeElement);
+        mediaHandlers.seekforward();
+        assert(document.activeElement.id === 'public-remote-close' && meaningful(start).length === 0,
+          'Pinned wheel must navigate the dock without playing, pausing or skipping');
         back();
         assert(!pad.hidden && hidden(), 'Closing the dock must restore the pinned wheel');
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -305,7 +312,7 @@
         const start = sent.length;
         press({ key: 'ArrowDown', keyCode: 40 }, document.activeElement);
         assert(!hidden() && meaningful(start).length === 0, 'Menu Down must move focus instead of zooming');
-        if (compact) press({ key: 'Escape' }, document.activeElement);
+        if (mode === 'chromecast' || mode === 'ring') press({ key: 'Escape' }, document.activeElement);
         zoomPress(top[1], 1.4, 1.5, document.activeElement);
         window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 20, clientY: 20 }));
         await new Promise((resolve) => setTimeout(resolve, 150));

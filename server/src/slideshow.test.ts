@@ -280,3 +280,43 @@ test('casting an unrelated item clears the transient queue', async () => {
   assert.equal(slideshow.getQueueState().active, false);
   assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['b']);
 });
+
+test('half speed, seeking and pausing use the active video clock', async t => {
+  await resetStore([video('movie', 1280, 720), photo('next', 640, 480)],
+    { photoPeriod: 0, videoPlaybackRate: .5, videoLoop: false });
+  await store.setConfig({ ...store.getConfig(), photoPeriod: 5 });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  slideshow.playSequence(['movie', 'next']);
+  slideshow.syncVideoClock(0, 12);
+  t.mock.timers.tick(13000);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'movie');
+  slideshow.syncVideoClock(10, 12);
+  slideshow.setPaused(true);
+  t.mock.timers.tick(20000);
+  slideshow.setPaused(false);
+  t.mock.timers.tick(3900);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'movie');
+  t.mock.timers.tick(600);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'next');
+  slideshow.setPaused(true);
+});
+
+test('short looping video excludes overlapping pause and hold time from the slide period', async t => {
+  await resetStore([video('loop', 1280, 720), photo('next', 640, 480)], { photoPeriod: 0 });
+  await store.setConfig({ ...store.getConfig(), photoPeriod: 10, videoLoop: true });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  slideshow.playSequence(['loop', 'next']);
+  slideshow.syncVideoClock(0, 3);
+  t.mock.timers.tick(2000);
+  slideshow.setPaused(true);
+  t.mock.timers.tick(20000);
+  slideshow.setHold(true);
+  slideshow.setPaused(false);
+  t.mock.timers.tick(20000);
+  slideshow.setHold(false);
+  t.mock.timers.tick(7900);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'loop');
+  t.mock.timers.tick(200);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'next');
+  slideshow.setPaused(true);
+});

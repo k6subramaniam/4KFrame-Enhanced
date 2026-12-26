@@ -81,6 +81,12 @@ export interface MediaItem {
   originalCreatedAt?: number;
   /** Original filename before 4KFrame generated its storage filename. */
   originalFilename?: string;
+  /** Source geometry after orientation. Width and height describe the playback rendition. */
+  sourceWidth?: number;
+  sourceHeight?: number;
+  originalAsset?: string;
+  playbackBytes?: number;
+  enhancement?: 'standard' | 'high' | 'ai';
   /** Best-effort source/main-file size in bytes. */
   sizeBytes?: number;
   /** Human-readable uploader/source label shown in admin filters. */
@@ -107,6 +113,8 @@ export interface MediaItem {
   transcoding?: boolean;
   /** True while a requested higher-resolution video rendition is being generated. */
   upscaling?: boolean;
+  /** A background rendition that can be resumed without interrupting playback. */
+  pendingQuality?: { target: VideoUpscaleTarget; quality: NonNullable<MediaItem['enhancement']> };
   /** Last successfully generated quality target. */
   upscaleTarget?: VideoUpscaleTarget;
   /** Preserved pre-upscale video used so later quality changes do not upscale an upscale. */
@@ -183,6 +191,7 @@ export interface ProcessingJob {
   mediaId: string;
   label: string;
   target?: VideoUpscaleTarget;
+  quality?: MediaItem['enhancement'];
   state: ProcessingJobState;
   createdAt: number;
   startedAt?: number;
@@ -252,7 +261,7 @@ export type ControlMessage =
   | { type: 'resume' }
   | { type: 'hold'; holding: boolean }
   | { type: 'getPlaybackState' }
-  | { type: 'playbackState'; itemId: string; currentTime: number; duration: number; seekable: boolean }
+  | { type: 'playbackState'; itemId: string; presentationId?: string; currentTime: number; duration: number; seekable: boolean }
   | { type: 'displayHeartbeat' }
   | { type: 'mediaPresented'; itemId: string; presentationId: string }
   | { type: 'cast'; id: string }
@@ -262,6 +271,7 @@ export type ControlMessage =
   | {
       type: 'publicConfig';
       patch: Partial<Pick<FrameConfig,
+        | 'videoPlaybackRate'
         | 'photoPeriod'
         | 'transitionPeriod'
         | 'zoom'
@@ -300,7 +310,8 @@ export type FrameEvent =
   | { type: 'paused'; paused: boolean }
   | { type: 'hold'; holding: boolean }
   | { type: 'queue'; queue: QueueState }
-  | { type: 'seek'; itemId: string; deltaSec: number }
+  | { type: 'upNext'; kind: MediaKind | null; thumb?: string }
+  | { type: 'seek'; itemId: string; deltaSec: number; targetSec?: number }
   | { type: 'liveCast'; liveCast: LiveCastInfo }
   | { type: 'liveCastEnd' }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };

@@ -44,7 +44,7 @@ function defaultRun(cmd: string, args: string[], input?: Buffer): Promise<{ code
     child.stdout.on('data', (d: Buffer) => out.push(d));
     child.stderr.on('data', (d: Buffer) => (err += d.toString()));
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? 0, stdout: Buffer.concat(out), stderr: err }));
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout: Buffer.concat(out), stderr: err }));
     if (input) {
       child.stdin.write(input);
       child.stdin.end();
@@ -74,18 +74,20 @@ export interface Probe {
 }
 
 interface FfStream {
+  duration?: string;
   codec_type?: string;
   codec_name?: string;
   width?: number;
   height?: number;
   pix_fmt?: string;
+  side_data_list?: { rotation?: number }[];
 }
 
-async function probe(file: string): Promise<Probe | null> {
+export async function probe(file: string): Promise<Probe | null> {
   try {
     const { stdout, code } = await run('ffprobe', [
       '-v', 'error',
-      '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt:format=duration',
+      '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,duration:stream_side_data=rotation:format=duration',
       '-of', 'json',
       file,
     ]);
@@ -94,10 +96,11 @@ async function probe(file: string): Promise<Probe | null> {
     const streams = json.streams ?? [];
     const v = streams.find((s) => s.codec_type === 'video');
     const a = streams.find((s) => s.codec_type === 'audio');
+    const rotated = v?.side_data_list?.some(s => Math.abs(s.rotation ?? 0) % 180 === 90);
     return {
-      width: Number(v?.width) || 0,
-      height: Number(v?.height) || 0,
-      durationSec: Number(json.format?.duration) || 0,
+      width: Number(rotated ? v?.height : v?.width) || 0,
+      height: Number(rotated ? v?.width : v?.height) || 0,
+      durationSec: Number(v?.duration) || Number(json.format?.duration) || 0,
       videoCodec: v?.codec_name ?? '',
       audioCodec: a?.codec_name ?? '',
       pixFmt: v?.pix_fmt ?? '',
@@ -117,7 +120,7 @@ export function needsTranscode(ext: string, p: Probe | null): boolean {
   const okVideo = p.videoCodec === 'h264';
   const okAudio = p.audioCodec === '' || p.audioCodec === 'aac';
   const okPix = p.pixFmt === '' || p.pixFmt === 'yuv420p' || p.pixFmt === 'yuvj420p';
-  const tooBig = p.width > 3840 || p.height > 2160;
+  const tooBig = Math.max(p.width, p.height) > 3840 || Math.min(p.width, p.height) > 2160;
   return tooBig || !(okContainer && okVideo && okAudio && okPix);
 }
 
@@ -174,7 +177,8 @@ export async function ingestVideo(
     kind: 'video',
     width,
     height,
-    file: finalName,
+    file: finalName, originalAsset: finalName, sourceWidth: width, sourceHeight: height,
+    sizeBytes: buf.length, playbackBytes: buf.length,
     preview: posterName ?? finalName,
     thumb: posterName ?? finalName,
     poster: posterName,
