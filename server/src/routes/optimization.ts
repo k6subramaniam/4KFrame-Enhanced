@@ -12,11 +12,11 @@ const base = '/api/admin/optimization';
 export function registerOptimization(app: FastifyInstance): void {
   app.get(base, async (_req, reply) => {
     reply.header('cache-control', 'no-store');
-    return { settings: await getQuality(), aiAvailable };
+    return { settings: await getQuality(), aiAvailable: await aiAvailable() };
   });
   app.post(base, async (req, reply) => {
     const settings = req.body;
-    if (!validSettings(settings) || (settings.quality === 'ai' && !aiAvailable)) {
+    if (!validSettings(settings) || (settings.quality === 'ai' && !await aiAvailable())) {
       return reply.code(400).send({ error: 'Choose an available quality setting.' });
     }
     await saveQuality(settings);

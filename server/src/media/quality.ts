@@ -12,7 +12,13 @@ const defaults: QualitySettings = { photos: true, videos: true, target: '4k', qu
 const settingsPath = path.join(DATA_DIR, 'optimization.json');
 const python = process.env.FRAME_AI_PYTHON;
 const script = fileURLToPath(new URL('../../models/enhance/restore.py', import.meta.url));
-export const aiAvailable = Boolean(python);
+// Load the model and run a tiny inference once per server, even outside Docker.
+// Concurrent health checks share the same process.
+let checkedAI: Promise<boolean> | undefined;
+export function aiAvailable(): Promise<boolean> {
+  if (!python) return Promise.resolve(false);
+  return checkedAI ??= run(python, [script, 'check']).then(result => result.code === 0, () => false);
+}
 
 export function validSettings(value: unknown): value is QualitySettings {
   const s = value as Partial<QualitySettings> | null;

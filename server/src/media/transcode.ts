@@ -247,9 +247,10 @@ export async function enqueueUpscale(
       await discardDerivative(old, item);
       setProcessingJobState(job.id, 'completed');
     } catch (error) {
-      setProcessingJobState(job.id, 'failed', (error as Error).message);
+      // A failed job is retryable immediately. Release its claim before publishing that state.
       await fs.rm(assetPath(temporaryName(item)), { force: true }).catch(() => undefined);
       if (getItem(item.id) === item) await updateItem(item.id, { upscaling: false, pendingQuality: undefined });
+      setProcessingJobState(job.id, 'failed', (error as Error).message);
     } finally {
       invalidateStorageCache();
       hub.emitEvent({ type: 'library', items: listItems() });

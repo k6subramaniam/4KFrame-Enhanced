@@ -32,6 +32,7 @@ import { registerWs } from './ws.js';
 import { startSlideshow } from './slideshow.js';
 import { startRetentionSweep } from './retention.js';
 import { registerLiveCast } from './routes/liveCast.js';
+import { aiAvailable } from './media/quality.js';
 import { imageProcessingAvailable } from './media/images.js';
 import { videoProcessingAvailable } from './media/video.js';
 import { recoverInterruptedVideoJobs } from './media/transcode.js';
@@ -146,6 +147,7 @@ export async function buildApp(https?: TlsMaterial): Promise<FastifyInstance> {
       ok: true,
       imageProcessing: await imageProcessingAvailable(),
       videoProcessing: await videoProcessingAvailable(),
+      aiProcessing: await aiAvailable(),
       displayOnline: getDisplayPresence().online,
       activeJobs: jobs.filter((job) => job.state === 'queued' || job.state === 'running').length,
       uptimeSec: Math.round(process.uptime()),
