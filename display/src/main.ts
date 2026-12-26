@@ -18,6 +18,7 @@ import {
   type FrameEvent,
   type LiveCastInfo,
   renderSharedSettings,
+  SHARED_SETTINGS_PANELS,
   type MediaItem,
   type SettingsPatch,
   normalizeTransform,
@@ -907,11 +908,26 @@ const liveCastVideo = document.getElementById('live-cast-video') as HTMLVideoEle
 let liveCastActive: LiveCastInfo | null = null;
 let lastShowEvent: Extract<FrameEvent, { type: 'show' }> | null = null;
 let liveCastTimer: ReturnType<typeof setTimeout> | undefined;
+const emptyFrame = document.getElementById('empty-frame');
+let emptyTimer: number | undefined;
+
+function syncEmptyFrame(): void {
+  if (!emptyFrame) return;
+  window.clearTimeout(emptyTimer);
+  // The server sends config just before the first presentation. Give it time
+  // to arrive so a normal connection never flashes the waiting screen.
+  if (lastShowEvent?.items.length || liveCastActive || socket?.readyState !== WebSocket.OPEN) {
+    emptyFrame.hidden = true;
+  } else {
+    emptyTimer = window.setTimeout(() => { emptyFrame.hidden = false; }, 2000);
+  }
+}
 
 function startLiveCast(info: LiveCastInfo): void {
   if (!liveCastImg || !liveCastVideo) return;
   clearTimeout(liveCastTimer);
   liveCastActive = info;
+  syncEmptyFrame();
   renderGeneration += 1;
   visiblePhotoIds = [];
   videoSourceReady = false;
@@ -953,6 +969,7 @@ function endLiveCast(): void {
   if (!liveCastActive) return;
   clearTimeout(liveCastTimer);
   liveCastActive = null;
+  syncEmptyFrame();
   for (const el of [liveCastImg, liveCastVideo]) {
     if (!el) continue;
     el.onerror = null; // detach first: clearing src can itself fire `error`
@@ -992,6 +1009,7 @@ function handleEvent(event: FrameEvent): void {
       const zoomText = zoomBadgeText(receivedConfigEvent ? config.zoom : undefined, next.zoom);
       receivedConfigEvent = true;
       config = next;
+      syncEmptyFrame();
       syncRemotePad();
       if (config.zoom <= 1.001) setRemotePanMode(false);
       if (zoomText) showZoomBadge(framingBadge(config.zoom, remotePanMode, chromecastBrowser));
@@ -1011,6 +1029,7 @@ function handleEvent(event: FrameEvent): void {
       // Always remember the latest real payload, even while a live cast covers the screen,
       // so ending the cast can repaint instantly without waiting for the next rotation.
       lastShowEvent = event;
+      syncEmptyFrame();
       if (!liveCastActive) renderItems(event.items, event.interactive, event.presentationId).catch((err) => console.error(err));
       break;
     case 'liveCast':
@@ -1213,6 +1232,9 @@ function getElementByIds<T extends HTMLElement>(...ids: string[]): T | null {
 }
 
 type PublicConfigKey =
+  | 'screenRotation'
+  | 'screenFlipHorizontal'
+  | 'screenFlipVertical'
   | 'photoPeriod'
   | 'transitionPeriod'
   | 'zoom'
@@ -1226,8 +1248,8 @@ type PublicConfigKey =
   | 'smartFraming'
   | 'showQr';
 
-const NUMERIC_PUBLIC_CONFIG_KEYS = new Set<PublicConfigKey>(['photoPeriod', 'transitionPeriod', 'zoom', 'panX', 'panY']);
-const BOOLEAN_PUBLIC_CONFIG_KEYS = new Set<PublicConfigKey>(['smartFraming', 'showQr']);
+const NUMERIC_PUBLIC_CONFIG_KEYS = new Set<PublicConfigKey>(['screenRotation', 'photoPeriod', 'transitionPeriod', 'zoom', 'panX', 'panY']);
+const BOOLEAN_PUBLIC_CONFIG_KEYS = new Set<PublicConfigKey>(['screenFlipHorizontal', 'screenFlipVertical', 'smartFraming', 'showQr']);
 
 const controlsToggle = getElementByIds<HTMLButtonElement>('public-controls-toggle', 'controls-toggle');
 const publicControlsRoot = document.getElementById('public-controls') as HTMLElement | null;
@@ -1305,26 +1327,23 @@ function cancelPendingPointerReveal(): void {
 function showBottomController(): void {
   remotePad.hide();
   cancelPendingPointerReveal();
+  app.classList.add('controls-visible');
   bottomController?.classList.remove('is-hidden', 'is-dim');
   controlsToggle?.classList.remove('is-hidden');
   for (const element of [bottomController, controlsToggle]) {
     element?.removeAttribute('inert');
     element?.removeAttribute('aria-hidden');
   }
-  // The Controls pill sits at low opacity and previously only brightened on hover or
-  // focus-visible — neither of which a TV remote produces, leaving it invisible. Tie it to
-  // the same activity signal as the bottom bar. Keeping it faint when idle also avoids
-  // burning a static bright element into a panel that runs 24/7.
-  controlsToggle?.classList.add('is-active');
 }
 
 /** Return to a clean, full-screen display and remove stale remote focus. */
 function hidePlayerControls(): void {
   cancelPendingPointerReveal();
+  app.classList.remove('controls-visible');
   keyboardControlsActive = false;
   bottomController?.classList.add('is-hidden');
   controlsToggle?.classList.add('is-hidden');
-  controlsToggle?.classList.remove('is-active');
+  publicTimelineScrubbing = false;
   for (const element of [bottomController, controlsToggle]) {
     element?.setAttribute('inert', '');
     element?.setAttribute('aria-hidden', 'true');
@@ -1344,6 +1363,7 @@ function hidePlayerControls(): void {
 function scheduleControlIdle(): void {
   if (!bottomController) return;
   clearControlIdleTimers();
+  if ((publicControls && !publicControls.hidden) || publicTimelineScrubbing) return;
   controlDimTimer = window.setTimeout(() => {
     bottomController.classList.add('is-dim');
   }, controlTimeouts.dimMs);
@@ -1418,9 +1438,10 @@ function focusableControls(): HTMLElement[] {
     if (root.hidden || root.classList.contains('is-hidden')) continue;
     const candidates = root.matches('button, a[href], select, input')
       ? [root]
-      : [...root.querySelectorAll<HTMLElement>('button, a[href], select, input, [tabindex]:not([tabindex="-1"])')];
+      : [...root.querySelectorAll<HTMLElement>('button, a[href], select, input, summary, [tabindex]:not([tabindex="-1"])')];
     for (const el of candidates) {
       if (seen.has(el)) continue;
+      if (el.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
       if ((el as HTMLButtonElement).disabled) continue;
       if (el.tabIndex < 0) continue;
       if (el.offsetParent === null) continue; // not rendered
@@ -1460,9 +1481,9 @@ function setControlsOpen(open: boolean, revealController = true): void {
   publicControls.hidden = !open;
   publicControlsRoot?.classList.toggle('remote-expanded', open);
   controlsToggle.setAttribute('aria-expanded', String(open));
-  controlsToggle.setAttribute('aria-label', open ? 'Collapse to compact remote' : 'Expand remote controls');
-  controlsToggle.textContent = open ? 'Compact' : 'Expand panel';
-  if (!open && bottomController) bottomController.scrollTop = 0;
+  controlsToggle.title = open ? 'Close settings' : 'Display settings';
+  controlsToggle.setAttribute('aria-label', controlsToggle.title);
+  if (!open) publicControls.scrollTop = 0;
   if (revealController) registerPublicControlActivity();
 }
 
@@ -1512,6 +1533,12 @@ function sharedSettingsConfigPatch(patch: SettingsPatch): Partial<FrameConfig> |
 function renderPublicSettings(): void {
   if (!publicSettingsRoot) return;
 
+  // Config echoes rebuild the shared markup. Preserve the user's place, including
+  // the nested manual adjustments, so the next remote press stays in the menu.
+  const fields = 'button, input, summary';
+  const focused = Array.from(publicSettingsRoot.querySelectorAll(fields)).findIndex(el => el === document.activeElement);
+  const details = Array.from(publicSettingsRoot.querySelectorAll('details'), el => el.open);
+  const scrollTop = publicControls?.scrollTop ?? 0;
   const openPanels = new Map<string, boolean>();
   publicSettingsRoot.querySelectorAll<HTMLElement>('.panel[data-panel-id]').forEach((panel) => {
     const id = panel.dataset.panelId;
@@ -1525,9 +1552,18 @@ function renderPublicSettings(): void {
       if (normalizedPatch) adjustConfig(normalizedPatch);
     },
   }, {
-    isPanelOpen: (id: string) => openPanels.get(id) ?? true,
+    panels: SHARED_SETTINGS_PANELS.map(panel => panel.id === 'zoom-pan' ? { ...panel, title: 'Fine adjustments' } : panel),
+    isPanelOpen: (id: string) => openPanels.get(id) ?? false,
   });
 
+  publicSettingsRoot.querySelectorAll('details').forEach((el, i) => {
+    if (details[i] !== undefined) el.open = details[i];
+  });
+  if (focused >= 0) publicSettingsRoot.querySelectorAll<HTMLElement>(fields)[focused]?.focus({ preventScroll: true });
+  if (publicControls) publicControls.scrollTop = scrollTop;
+  publicSettingsRoot.querySelectorAll('button[data-value], button[data-scaling-preset]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.classList.contains('active')));
+  });
   publicSettingsRoot.querySelectorAll<HTMLButtonElement>('.panel-toggle').forEach((toggle) => {
     toggle.addEventListener('click', () => {
       const panel = toggle.closest<HTMLElement>('.panel');
@@ -1536,7 +1572,7 @@ function renderPublicSettings(): void {
       const open = toggle.getAttribute('aria-expanded') !== 'true';
       panel.dataset.collapsed = open ? 'false' : 'true';
       toggle.setAttribute('aria-expanded', String(open));
-      body.toggleAttribute('aria-hidden', !open);
+      body.setAttribute('aria-hidden', String(!open));
       body.toggleAttribute('inert', !open);
     });
   });
@@ -1549,15 +1585,19 @@ function setZoomPanSectionOpen(open: boolean, persist = true): void {
   zoomPanToggle.setAttribute('aria-expanded', String(open));
   if (body) {
     body.hidden = !open;
-    body.toggleAttribute('aria-hidden', !open);
+    if (open) body.removeAttribute('aria-hidden');
+    else body.setAttribute('aria-hidden', 'true');
     body.toggleAttribute('inert', !open);
   }
-  if (persist) window.localStorage.setItem(ZOOM_PAN_COLLAPSE_STORAGE_KEY, open ? 'true' : 'false');
+  if (persist) {
+    try { localStorage.setItem(ZOOM_PAN_COLLAPSE_STORAGE_KEY, String(open)); } catch { /* Storage is optional. */ }
+  }
 }
 
 function wireZoomPanSection(): void {
   if (!zoomPanToggle) return;
-  const storedOpen = window.localStorage.getItem(ZOOM_PAN_COLLAPSE_STORAGE_KEY);
+  let storedOpen: string | null = null;
+  try { storedOpen = localStorage.getItem(ZOOM_PAN_COLLAPSE_STORAGE_KEY); } catch { /* Storage is optional. */ }
   if (storedOpen === 'true' || storedOpen === 'false') setZoomPanSectionOpen(storedOpen === 'true', false);
   zoomPanToggle.addEventListener('click', () => {
     registerPublicControlActivity();
@@ -1694,6 +1734,10 @@ function syncPublicVideoTimeline(): void {
     && duration > 0;
 
   publicVideoTimeline?.classList.toggle('hidden', !active);
+  if (!active && publicTimelineScrubbing) {
+    publicTimelineScrubbing = false;
+    if (bottomControllerVisible()) scheduleControlIdle();
+  }
   if (!active || !publicVideoSeek) return;
 
   const current = Math.min(duration, Math.max(0, Number.isFinite(video.currentTime) ? video.currentTime : 0));
@@ -1704,6 +1748,7 @@ function syncPublicVideoTimeline(): void {
 
   if (publicVideoCurrent) publicVideoCurrent.textContent = formatVideoTime(previewCurrent);
   if (publicVideoDuration) publicVideoDuration.textContent = formatVideoTime(duration);
+  publicVideoSeek.style.setProperty('--played', (Number(publicVideoSeek.value) / 10) + '%');
   publicVideoSeek.setAttribute(
     'aria-valuetext',
     `${formatVideoTime(previewCurrent)} of ${formatVideoTime(duration)}`,
@@ -1711,15 +1756,26 @@ function syncPublicVideoTimeline(): void {
 }
 
 function syncPublicControls(): void {
+  const zoom = document.getElementById('public-zoom-level');
+  const mode = document.getElementById('public-media-mode');
+  if (zoom) zoom.textContent = Math.round(config.zoom * 100) + '%';
+  if (mode) {
+    mode.textContent = config.playbackMediaMode === 'photos' ? 'Photos' : config.playbackMediaMode === 'videos' ? 'Videos' : 'All media';
+  }
+  for (const label of [mode, zoom]) {
+    const button = label?.closest('button');
+    if (button) button.setAttribute('aria-label', button.title + ', ' + label?.textContent);
+  }
   publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="play-pause"], #control-pause').forEach((button) => {
-    button.textContent = paused ? '▶' : '⏸';
-    button.setAttribute('aria-label', paused ? 'Resume slideshow' : 'Pause slideshow');
+    button.title = paused ? 'Resume slideshow' : 'Pause slideshow';
+    button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-pressed', String(paused));
     button.dataset.label = paused ? 'Play' : 'Pause';
   });
   publicControlsRoot?.querySelectorAll<HTMLButtonElement>('[data-control="repeat"]').forEach((button) => {
     button.setAttribute('aria-pressed', String(holding));
-    button.setAttribute('aria-label', holding ? 'Stop repeating current item' : 'Repeat current item');
+    button.title = holding ? 'Stop repeating current item' : 'Repeat current item';
+    button.setAttribute('aria-label', button.title);
     button.dataset.label = holding ? 'Repeat on' : 'Repeat';
   });
 
@@ -1730,9 +1786,34 @@ function syncPublicControls(): void {
   if (publicControls) syncQuickActions(publicControls);
 }
 
+function wireFullscreen(): void {
+  const button = document.getElementById('public-fullscreen');
+  if (!button || !document.fullscreenEnabled) return;
+  const sync = () => {
+    button.title = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(Boolean(document.fullscreenElement)));
+  };
+  button.hidden = false;
+  sync();
+  document.addEventListener('fullscreenchange', sync);
+  button.addEventListener('click', async () => {
+    registerPublicControlActivity();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      // Some embedded TV browsers advertise the API but deny the request.
+      button.hidden = !document.fullscreenElement;
+      controlsToggle?.focus({ preventScroll: true });
+    }
+  });
+}
+
 function wirePublicControls(): void {
   if (!publicControlsRoot) return;
 
+  wireFullscreen();
   controlsToggle?.addEventListener('click', () => {
     setControlsOpen(publicControls?.hidden ?? true);
   });
@@ -1753,7 +1834,7 @@ function wirePublicControls(): void {
       }
       if (target instanceof HTMLButtonElement && target.getAttribute('aria-expanded') === 'false') target.click();
       target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: 'nearest' });
+      target?.scrollIntoView({ block: 'start' });
     });
   });
   publicControlsRoot.querySelectorAll<HTMLButtonElement>('[data-control="repeat"]').forEach((button) => {
@@ -1792,11 +1873,20 @@ function wirePublicControls(): void {
       seekVideoStep(direction);
     });
   }
+  publicVideoSeek?.addEventListener('pointerdown', () => {
+    publicTimelineScrubbing = true;
+    clearControlIdleTimers();
+  });
   publicVideoSeek?.addEventListener('input', () => {
     publicTimelineScrubbing = true;
     registerPublicControlActivity();
     syncPublicVideoTimeline();
   });
+  const finishScrubbing = () => {
+    publicTimelineScrubbing = false;
+    syncPublicVideoTimeline();
+    if (bottomControllerVisible()) scheduleControlIdle();
+  };
   publicVideoSeek?.addEventListener('change', () => {
     const duration = Number(video.duration);
     if (showingVideo && Number.isFinite(duration) && duration > 0) {
@@ -1804,12 +1894,13 @@ function wirePublicControls(): void {
       video.currentTime = Math.min(duration, Math.max(0, desired));
       reportVideoPlayback(true);
     }
-    publicTimelineScrubbing = false;
-    syncPublicVideoTimeline();
+    finishScrubbing();
   });
-  publicVideoSeek?.addEventListener('pointercancel', () => {
-    publicTimelineScrubbing = false;
-    syncPublicVideoTimeline();
+  publicVideoSeek?.addEventListener('pointercancel', finishScrubbing);
+  publicVideoSeek?.addEventListener('blur', finishScrubbing);
+  // A press released on the same value generates no change event.
+  window.addEventListener('pointerup', () => {
+    if (publicTimelineScrubbing) window.setTimeout(finishScrubbing, 0);
   });
   for (const eventName of ['loadedmetadata', 'durationchange', 'timeupdate', 'seeking', 'seeked', 'ended'] as const) {
     video.addEventListener(eventName, syncPublicVideoTimeline);
@@ -1941,12 +2032,25 @@ function cancelRemoteGesture(): void {
   deliveries.cancelCentre();
 }
 
+// Keep Up and Down available to move between controls, even on a slider.
+function adjustFocusedRange(direction: string | undefined): boolean {
+  const range = document.activeElement;
+  if (!(range instanceof HTMLInputElement) || range.type !== 'range' || !isPublicControlTarget(range)
+      || (direction !== 'left' && direction !== 'right')) return false;
+  const steps = range === publicVideoSeek ? 10 : 1;
+  if (direction === 'left') range.stepDown(steps);
+  else range.stepUp(steps);
+  range.dispatchEvent(new Event('input', { bubbles: true }));
+  range.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
 // Chromecast reports the ring as media buttons even when a menu has focus.
 function navigateRemoteMenu(action: RemoteAction, repeat = false): void {
   const button = buttonFor(action);
   if (button === 'centre') {
     if (!repeat && document.activeElement instanceof HTMLElement) document.activeElement.click();
-  } else if (button) {
+  } else if (button && !adjustFocusedRange(button)) {
     const forward = button === 'right' || button === 'down';
     if (!moveControlFocus(forward ? 1 : -1) && button === 'up') hidePlayerControls();
   }
@@ -2079,6 +2183,11 @@ function wireRemote(): void {
     ].includes(action);
 
     if (inControls && !transport) {
+      if (adjustFocusedRange(action)) {
+        e.preventDefault();
+        registerAmbientControlActivity('remote');
+        return;
+      }
       switch (action) {
         case 'right': case 'down':
           moveControlFocus(1);
@@ -2265,6 +2374,7 @@ function connect(): void {
     pendingFraming.clear();
     setRemotePanMode(false);
     if (socket === ws) socket = null;
+    syncEmptyFrame();
     setStatus('Reconnecting…');
     // Controls send over this socket, so leaving them enabled while it's down means
     // presses silently do nothing.

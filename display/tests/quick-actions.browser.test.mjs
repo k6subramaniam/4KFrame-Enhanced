@@ -8,6 +8,7 @@ test('public quick actions and Samsung playback/pointer/Return behavior', { time
   }
   await withFixtureServer(4179, async (origin) => {
     await assertBrowserFixture(origin + '/tests/quick-actions.browser.html');
+    await assertBrowserFixture(origin + '/tests/quick-actions.browser.html?settingsTest=1&controls=1');
     await assertBrowserFixture(origin + '/tests/quick-actions.browser.html?samsungRemoteTest=1');
     await assertBrowserFixture(origin + '/tests/quick-actions.browser.html?samsungRemoteTest=desktop');
     await assertBrowserFixture(origin + '/tests/quick-actions.browser.html?samsungRemoteTest=forced&remote=samsung');
