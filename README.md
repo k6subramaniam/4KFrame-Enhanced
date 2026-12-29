@@ -190,6 +190,8 @@ pick items in Google's UI, and they're imported onto the frame.
 
 ### Playback, uploads and saved playlists
 
+- **Shuffle** changes upcoming playback for the shared frame. Switch it off to keep the current photo or video playing and continue from its position in the original playlist or the selected library sort. This leaves the saved order unchanged.
+- **Delete** opens a confirmation for the displayed photo or video on a player with library access. For paired photos, select one thumbnail. Press Back or choose **Cancel** to dismiss. Changing the item also cancels the prompt. **Move to Trash** removes the item from the shared library and allows recovery in Admin for 30 days.
 - In the public player, open **Display settings** to change video speed, resume an unfinished video or check **Picture details**. Cinema hides the clock, captions and QR on this display. Resume positions and remote preferences live in this browser. Playback commands affect the shared frame.
 - In **Admin → Library**, select items and use **Save playlist**. Under **More → Playlists & schedules**, play a list now or choose weekdays, time and time zone. A scheduled start replaces the active queue, skips unavailable files, and releases Pause and Hold. A missed start while the server is offline waits for the next scheduled occurrence.
 - After a failed upload, retry just that file or skip it. Reselecting the same unchanged file in this browser within a day can resume its saved chunks.

@@ -205,6 +205,9 @@
               </div>
 
               <div class="public-transport">
+                <button id="public-bottom-shuffle" type="button" data-control="shuffle" aria-label="Shuffle" aria-pressed="false" title="Turn on shuffle" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2c5 0 9 14 14 14h2m-3-3 3 3-3 3M3 19h2c2 0 3.6-2.1 5.2-4.4m3.6-5.2C15.4 7.1 17 5 19 5h2m-3-3 3 3-3 3"/></svg>
+                </button>
                 <button id="public-bottom-previous" type="button" data-control="previous" data-label="Previous" aria-label="Previous item" title="Previous item">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14" stroke-width="3"/><path fill="currentColor" d="M19 5 9 12l10 7Z"/></svg>
                 </button>
@@ -214,6 +217,9 @@
                 </button>
                 <button id="public-bottom-next" type="button" data-control="next" data-label="Next" aria-label="Next item" title="Next item">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14" stroke-width="3"/><path fill="currentColor" d="m5 5 10 7-10 7Z"/></svg>
+                </button>
+                <button id="public-bottom-delete" type="button" data-control="delete" aria-label="Delete current media" title="Delete current media" aria-haspopup="dialog" aria-controls="delete-dialog" disabled hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/></svg>
                 </button>
               </div>
 
@@ -330,6 +336,18 @@
             </aside>
           </nav>
         </div>
+        <div id="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-help" hidden>
+          <div class="delete-card">
+            <h2 id="delete-title">Delete this item?</h2>
+            <div id="delete-choices" role="group" aria-label="Select a photo" hidden></div>
+            <p id="delete-help">This removes it from the shared library. You can restore it from Trash in Admin for 30 days.</p>
+            <div class="delete-actions">
+              <button type="button" data-delete-cancel>Cancel</button>
+              <button type="button" data-delete-confirm>Move to Trash</button>
+            </div>
+          </div>
+        </div>
+        <div id="player-notice" role="status" aria-live="polite" hidden></div>
       </section>
     </div>
 

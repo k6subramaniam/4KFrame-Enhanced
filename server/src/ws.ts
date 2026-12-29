@@ -29,7 +29,7 @@ import {
 import { hub } from './hub.js';
 import { reportMediaPresented } from './mediaActivity.js';
 import { getConfig, setConfig, getItem } from './store.js';
-import { playbackQueue, syncVideoClock, cast, next, previous, progress, getCurrent, getCurrentPresentationId, refresh, setPaused, setHold, isPaused, isHolding, playSequence, clearQueue } from './slideshow.js';
+import { playbackQueue, syncVideoClock, cast, next, previous, progress, getCurrent, getCurrentPresentationId, refresh, setPaused, setHold, isPaused, isHolding, playSequence, clearQueue, setShuffle } from './slideshow.js';
 import * as auth from './auth.js';
 import { clearDisplayPlayback, reportDisplayPlayback } from './displayPlayback.js';
 import { getActiveLiveCast } from './liveCast.js';
@@ -59,7 +59,7 @@ const ADMIN_CONTROL_TYPES = new Set<ControlMessage['type']>(['progress', 'cast',
 // LAN mode), or when the operator explicitly opts back into the legacy behavior. This keeps
 // a public/cloud deployment from exposing remote-control and config mutations over /ws.
 const PUBLIC_DISPLAY_CONTROL_TYPES = new Set<ControlMessage['type']>([
-  'next', 'previous', 'pause', 'resume', 'hold', 'getPlaybackState', 'seek', 'publicConfig', 'playbackState', 'displayHeartbeat', 'mediaPresented',
+  'next', 'previous', 'pause', 'resume', 'hold', 'shuffle', 'getPlaybackState', 'seek', 'publicConfig', 'playbackState', 'displayHeartbeat', 'mediaPresented',
 ]);
 const PUBLIC_CONFIG_KEYS = new Set([
   'photoPeriod', 'videoPlaybackRate',
@@ -245,16 +245,24 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
 
     // Bridge hub events to this client.
     let display = false;
+    let previewConfig = getConfig();
     const sendUpcoming = () => {
-      const id = playbackQueue(1, 0).upcoming[0];
+      previewConfig = getConfig();
+      const { upcoming: [id], shuffled } = playbackQueue(1, 0);
       const item = id ? getItem(id) : undefined;
       // No queue IDs, captions or original media. Only a display-safe thumbnail.
       const thumb = item?.kind === 'video' ? item.poster : item?.thumb;
-      send({ type: 'upNext', kind: item?.kind ?? null, ...(thumb && thumb !== item?.file ? { thumb } : {}) });
+      send({ type: 'upNext', kind: item?.kind ?? null, shuffled, canDelete: authed,
+        ...(thumb && thumb !== item?.file ? { thumb } : {}) });
     };
     const off = hub.onEvent((event, serialize) => {
       send(event, serialize);
-      if (display && (event.type === 'show' || event.type === 'queue' || event.type === 'library')) sendUpcoming();
+      if (!display) return;
+      if (event.type === 'show' || event.type === 'queue' || event.type === 'library') sendUpcoming();
+      // Wait for refresh to invalidate the preview. Zoom and pan changes need no new lookup.
+      if (event.type === 'config' && (event.config.playbackOrder !== previewConfig.playbackOrder
+        || event.config.playbackMediaMode !== previewConfig.playbackMediaMode
+        || event.config.favoritesSort !== previewConfig.favoritesSort)) queueMicrotask(sendUpcoming);
     });
 
     // Send current state on connect.
@@ -291,6 +299,9 @@ export async function registerWs(app: FastifyInstance): Promise<void> {
           break;
         case 'hold':
           if (typeof msg.holding === 'boolean') setHold(msg.holding);
+          break;
+        case 'shuffle':
+          if (typeof msg.enabled === 'boolean') setShuffle(msg.enabled);
           break;
         case 'mediaPresented':
           try { await reportMediaPresented(msg.itemId, msg.presentationId); }

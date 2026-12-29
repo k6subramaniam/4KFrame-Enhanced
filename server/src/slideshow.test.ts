@@ -74,6 +74,30 @@ test('matching-aspect cover selection may still pair eligible portrait photos', 
   assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['primary', 'partner']);
 });
 
+test('deleting the partner in a paused pair shows the same primary with an eligible replacement', async () => {
+  await resetStore(['a', 'b', 'c'].map(id => photo(id, 900, 1600)),
+    { frameWidth: 3840, frameHeight: 2160, frameAspect: '9:16' });
+  slideshow.setPaused(true);
+  assert.deepEqual(slideshow.getCurrent().map(item => item.id), ['a', 'b']);
+  const shown: string[][] = [];
+  const stop = hub.onEvent(event => {
+    if (event.type === 'show') shown.push(event.items.map(item => item.id));
+  });
+  try {
+    await store.trashItems(['b']);
+    slideshow.refresh();
+    slideshow.enqueueItems(['c']);
+    slideshow.refresh();
+    assert.deepEqual(slideshow.getCurrent().map(item => item.id), ['a', 'c']);
+    await store.trashItems(['c']);
+    slideshow.refresh();
+    assert.deepEqual(shown, [['a', 'c'], ['a']]);
+    assert.equal(slideshow.isPaused(), true);
+  } finally {
+    stop();
+  }
+});
+
 test('differing-aspect cover selection returns only the primary photo', async () => {
   await resetStore(
     [photo('primary', 900, 1600), photo('partner', 900, 1600)],
@@ -279,6 +303,103 @@ test('casting an unrelated item clears the transient queue', async () => {
   assert.equal(await slideshow.cast('b'), true);
   assert.equal(slideshow.getQueueState().active, false);
   assert.deepEqual(slideshow.getCurrent().map((item) => item.id), ['b']);
+});
+
+test('turning off shuffle continues from the playing video in the selected sort without restarting it', async t => {
+  await resetStore([photo('c', 640, 480), photo('a', 640, 480), video('b', 1280, 720)],
+    { favoritesSort: 'filename', playbackOrder: 'ordered' });
+  await store.setConfig({ ...store.getConfig(), photoPeriod: 5, videoLoop: false });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const first = slideshow.getCurrentPresentationId();
+  slideshow.setShuffle(true);
+  assert.equal(slideshow.getCurrentPresentationId(), first);
+  assert.equal(slideshow.isShuffled(), true);
+  const order = slideshow.playbackQueue(10, 0).upcoming;
+  assert.deepEqual([...order].sort(), ['b', 'c']);
+  slideshow.setShuffle(true);
+  assert.deepEqual(slideshow.playbackQueue(10, 0).upcoming, order);
+  assert.ok(slideshow.jumpUpcoming('b'));
+  const playing = slideshow.getCurrentPresentationId();
+  slideshow.syncVideoClock(8, 12);
+  t.mock.timers.tick(3000);
+  slideshow.setShuffle(false);
+  assert.equal(slideshow.getCurrentPresentationId(), playing);
+  assert.equal(slideshow.isShuffled(), false);
+  assert.deepEqual(slideshow.playbackQueue(10, 0).upcoming, ['c', 'a']);
+  t.mock.timers.tick(1400);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'c');
+  slideshow.previous();
+  assert.equal(slideshow.getCurrent()[0]?.id, 'b');
+  slideshow.setPaused(true);
+});
+
+test('shuffle can be stopped for the session without changing saved order, pause or hold', async () => {
+  await resetStore(['a', 'b', 'c'].map(id => photo(id, 640, 480)), { playbackOrder: 'shuffle' });
+  slideshow.setPaused(true);
+  slideshow.setHold(true);
+  const playing = slideshow.getCurrentPresentationId();
+  slideshow.setShuffle(false);
+  assert.equal(slideshow.getCurrentPresentationId(), playing);
+  assert.equal(slideshow.isPaused(), true);
+  assert.equal(slideshow.isHolding(), true);
+  assert.equal(slideshow.playbackQueue(10, 0).mode, 'ordered');
+  assert.equal(store.getConfig().playbackOrder, 'shuffle');
+});
+
+test('unshuffling a finished sequence resumes after the current ID, including previously played entries', async t => {
+  const ids = ['a', 'b', 'c', 'd'];
+  await resetStore(ids.map(id => photo(id, 640, 480)), {});
+  await store.setConfig({ ...store.getConfig(), photoPeriod: 5 });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  t.mock.method(Math, 'random', () => 0);
+  slideshow.playSequence(ids);
+  t.mock.timers.tick(1000);
+  slideshow.setShuffle(true);
+  assert.deepEqual(slideshow.getQueueState().ids, ['a', 'c', 'd', 'b']);
+  assert.equal(slideshow.playbackQueue(10, 0).photoRemainingMs, 4000);
+  slideshow.next();
+  slideshow.next();
+  slideshow.next();
+  t.mock.timers.tick(5000);
+  assert.equal(slideshow.playbackQueue(10, 0).photoRemainingMs, null);
+  const playing = slideshow.getCurrentPresentationId();
+  slideshow.setShuffle(false);
+  assert.equal(slideshow.getCurrentPresentationId(), playing);
+  assert.deepEqual(slideshow.getQueueState(), { ids, index: 1, active: true });
+  t.mock.timers.tick(5000);
+  assert.equal(slideshow.getCurrent()[0]?.id, 'c');
+  slideshow.setPaused(true);
+});
+
+test('edits, reshuffles and deleting a held item cannot resurrect entries when shuffle stops', async () => {
+  await resetStore(['a', 'b', 'c', 'd', 'e'].map(id => photo(id, 640, 480)), {});
+  slideshow.playSequence(['c', 'b', 'a', 'd']);
+  slideshow.setShuffle(true);
+  slideshow.enqueueItems(['e']);
+  slideshow.shuffleUpcoming();
+  assert.ok(slideshow.removeUpcoming('b'));
+  const next = slideshow.playbackQueue(1, 0).upcoming[0];
+  slideshow.setPaused(true);
+  slideshow.setHold(true);
+  await store.trashItems(['c']);
+  slideshow.refresh();
+  assert.equal(slideshow.isPaused(), true);
+  assert.equal(slideshow.isHolding(), false);
+  assert.equal(slideshow.getCurrent()[0]?.id, next);
+  slideshow.setShuffle(false);
+  const ids = ['a', 'd', 'e'];
+  assert.deepEqual(slideshow.getQueueState(), { ids, index: ids.indexOf(next), active: true });
+});
+
+test('deleting the last ordered item wraps to the first after earlier removals', async () => {
+  await resetStore(['a', 'b', 'c', 'd'].map(id => photo(id, 640, 480)), { playbackOrder: 'ordered' });
+  slideshow.previous();
+  assert.equal(slideshow.getCurrent()[0]?.id, 'd');
+  await store.trashItems(['b']);
+  slideshow.refresh();
+  await store.trashItems(['d']);
+  slideshow.refresh();
+  assert.equal(slideshow.getCurrent()[0]?.id, 'a');
 });
 
 test('half speed, seeking and pausing use the active video clock', async t => {

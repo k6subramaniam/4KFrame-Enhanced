@@ -260,6 +260,7 @@ export type ControlMessage =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'hold'; holding: boolean }
+  | { type: 'shuffle'; enabled: boolean }
   | { type: 'getPlaybackState' }
   | { type: 'playbackState'; itemId: string; presentationId?: string; currentTime: number; duration: number; seekable: boolean }
   | { type: 'displayHeartbeat' }
@@ -310,7 +311,7 @@ export type FrameEvent =
   | { type: 'paused'; paused: boolean }
   | { type: 'hold'; holding: boolean }
   | { type: 'queue'; queue: QueueState }
-  | { type: 'upNext'; kind: MediaKind | null; thumb?: string }
+  | { type: 'upNext'; kind: MediaKind | null; thumb?: string; shuffled: boolean; canDelete: boolean }
   | { type: 'seek'; itemId: string; deltaSec: number; targetSec?: number }
   | { type: 'liveCast'; liveCast: LiveCastInfo }
   | { type: 'liveCastEnd' }

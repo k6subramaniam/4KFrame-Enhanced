@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>RUNNING</title></head>
+<body>
+  <pre id="result"></pre>
+  <script type="module">
+    import { defaultConfig } from '@4kframe/shared';
+    const assert = (ok, reason) => { if (!ok) throw Error(reason); };
+    const find = selector => document.querySelector(selector);
+    async function until(condition, reason) {
+      const deadline = performance.now() + 4000;
+      while (!condition()) {
+        assert(performance.now() < deadline, reason);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    }
+    const press = (key, keyCode) => {
+      for (const type of ['keydown', 'keyup']) document.activeElement.dispatchEvent(
+        new KeyboardEvent(type, { key, keyCode, bubbles: true, cancelable: true }));
+    };
+    try {
+      // Exercise the actual dock, including its mobile layout and TV focus order.
+      const markup = new DOMParser().parseFromString(await (await fetch('/')).text(), 'text/html');
+      for (const node of markup.querySelectorAll('style,link[rel="stylesheet"]')) {
+        const loaded = node.tagName === 'LINK' && new Promise(resolve => { node.onload = resolve; });
+        document.head.append(node);
+        if (loaded) await loaded;
+      }
+      document.body.prepend(...markup.querySelectorAll('body > :not(script)'));
+      const sent = [], requests = [];
+      let socket;
+      globalThis.WebSocket = class {
+        static OPEN = 1;
+        readyState = 1;
+        constructor() { socket = this; queueMicrotask(() => this.onopen()); }
+        send(data) { sent.push(JSON.parse(data)); }
+      };
+      const emit = message => socket.onmessage({ data: JSON.stringify(message) });
+      const state = (shuffled, canDelete) => emit({ type: 'upNext', kind: null, shuffled, canDelete });
+      const show = (presentationId, ...items) => emit({ type: 'show', interactive: false, presentationId, items });
+      globalThis.fetch = async (url, options) => {
+        if (url === '/api/display-media-session') return Response.json({});
+        requests.push({ url, method: options.method, body: JSON.parse(options.body) });
+        return Response.json({ ok: true, trashed: requests.at(-1).body.ids });
+      };
+      // Decode real pixels without contacting a media server.
+      const pixel = document.createElement('canvas').toDataURL();
+      Object.defineProperty(HTMLImageElement.prototype, 'src', { set() { this.setAttribute('src', pixel); } });
+      const video = find('#video');
+      let loads = 0;
+      Object.defineProperties(video, {
+        src: { set: () => { loads++; video.currentTime = 0; } },
+        currentTime: { writable: true, value: 0 }, duration: { value: 120 },
+        videoWidth: { value: 1920 }, readyState: { value: 2 }, paused: { writable: true, value: true },
+      });
+      video.play = async () => { video.paused = false; };
+      video.pause = () => { video.paused = true; };
+      video.load = () => {};
+      await import('/src/main.ts');
+      emit({ type: 'config', config: { ...defaultConfig(), transitionPeriod: 0, motion: 'off', showQr: false } });
+      emit({ type: 'paused', paused: false });
+      emit({ type: 'hold', holding: false });
+      state(false, false);
+      const shuffle = find('[data-control="shuffle"]');
+      const remove = find('[data-control="delete"]');
+      const dialog = find('#delete-dialog');
+      const cancel = find('#delete-dialog [data-delete-cancel]');
+      const confirm = find('#delete-dialog [data-delete-confirm]');
+      const canRemove = () => !remove.disabled && remove.getClientRects().length > 0;
+      const open = () => dialog.getClientRects().length > 0;
+      const back = () => press('Unidentified', 10009);
+      back();
+      show('first', { id: 'clip', kind: 'video', file: 'clip.mp4', width: 1920, height: 1080 });
+      await until(() => !video.paused, 'Video did not start');
+      video.currentTime = 37;
+      video.dispatchEvent(new Event('timeupdate'));
+      assert(!canRemove(), 'Read-only receiver can delete');
+      state(false, true);
+      assert(canRemove(), 'Delete unavailable on a signed-in display');
+      for (const width of [320, 390, 640, 900]) {
+        find('#app').style.width = width + 'px';
+        const dock = find('#public-bottom-controller').getBoundingClientRect();
+        for (const button of document.querySelectorAll('.public-toolbar button:not([hidden])')) {
+          const rect = button.getBoundingClientRect();
+          assert(rect.width && rect.left >= dock.left && rect.right <= dock.right,
+            'Control outside dock at ' + width + 'px: ' + button.getAttribute('aria-label'));
+        }
+      }
+      find('#app').style.width = '';
+      for (const enabled of [true, false]) {
+        if (!enabled) emit({ type: 'paused', paused: true });
+        const start = sent.length;
+        shuffle.click();
+        const commands = sent.slice(start);
+        assert(commands.length === 1 && commands[0].type === 'shuffle' && commands[0].enabled === enabled,
+          'Unexpected shuffle command ' + JSON.stringify(commands));
+        state(enabled, true);
+        assert(shuffle.getAttribute('aria-pressed') === String(enabled), 'Shuffle state out of sync');
+        assert(loads === 1 && video.currentTime === 37 && video.paused === !enabled, 'Shuffle interrupted playback');
+      }
+
+      remove.focus();
+      remove.click();
+      assert(open() && document.activeElement === cancel, 'Delete did not default to Cancel');
+      press('ArrowRight', 39);
+      assert(document.activeElement === confirm, 'TV cannot reach confirmation');
+      back();
+      assert(!open() && !requests.length, 'Return must dismiss Delete without a request');
+      remove.click();
+      cancel.click();
+      assert(!open() && !requests.length, 'Cancel sent a request');
+
+      remove.click();
+      const photo = { id: 'photo', kind: 'photo', file: 'photo.jpg', thumb: 'small.jpg', width: 64, height: 64 };
+      show('pair', photo, { ...photo, id: 'other', file: 'other.jpg', thumb: 'small-other.jpg' });
+      await until(() => sent.some(m => m.type === 'mediaPresented' && m.presentationId === 'pair'), 'Pair never rendered');
+      assert(!open() && !requests.length, 'A new presentation must invalidate the old confirmation');
+      remove.click();
+      const choices = dialog.querySelectorAll('#delete-choices button');
+      assert(open() && choices.length === 2 && confirm.disabled, 'A pair requires an explicit photo selection');
+      choices[1].click();
+      assert(choices[1].getAttribute('aria-pressed') === 'true' && !confirm.disabled, 'Second photo not selected');
+      confirm.click();
+      confirm.click();
+      await until(() => !open(), 'Confirmation did not close');
+      assert(requests.length === 1 && requests[0].method === 'DELETE' && requests[0].url === '/api/items'
+        && requests[0].body.presentationId === 'pair' && JSON.stringify(requests[0].body.ids) === '["other"]',
+        'Expected exactly the selected photo: ' + JSON.stringify(requests));
+
+      show('last', photo);
+      await until(canRemove, 'Delete unavailable on single photo');
+      remove.click();
+      assert(open() && !confirm.disabled && find('#delete-choices').hidden, 'Single photo retained the pair choices');
+      cancel.click();
+      assert(!sent.some(m => ['next', 'previous'].includes(m.type)), 'A dialog action leaked into navigation');
+      document.title = 'PASS';
+    } catch (error) {
+      find('#result').textContent = String(error?.stack ?? error);
+      document.title = 'FAIL';
+    }
+  </script>
+</body>
+</html>
