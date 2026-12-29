@@ -140,3 +140,45 @@ test('absolute seeks work beyond 5 minutes and reject stale admin controls', asy
   assert.equal((await app.inject('/api/seek-to?time=44&itemId=long')).statusCode, 409);
   assert.deepEqual(events, [{ type: 'seek', itemId: 'long', targetSec: 900, deltaSec: 900 }]);
 });
+
+test('display delete is authenticated and bound to one item and one presentation', async t => {
+  process.env.FRAME_ADMIN_PASSWORD = 'playback-test-only';
+  const auth = await import('../auth.js');
+  const live = await import('../liveCast.js');
+  const app = Fastify({ logger: false });
+  t.after(async () => {
+    delete process.env.FRAME_ADMIN_PASSWORD;
+    live.resetLiveCastForTests();
+    await app.close();
+  });
+  await registerApi(app);
+  await app.ready();
+  await store.addItem(item('remove-me', 'video'));
+  await store.addItem(item('keep-me', 'photo'));
+  const play = () => slideshow.playSequence(['remove-me', 'keep-me']);
+  play();
+  const headers = { cookie: 'frame_auth=' + encodeURIComponent(auth.issueToken()) };
+  const remove = (ids: string[], presentationId = slideshow.getCurrentPresentationId(), cookie = headers.cookie) =>
+    app.inject({ method: 'DELETE', url: '/api/items', headers: { cookie }, payload: { ids, presentationId } });
+  const original = slideshow.getCurrentPresentationId();
+  assert.equal((await remove(['remove-me'], original, '')).statusCode, 401);
+  assert.equal((await remove(['remove-me'], original, 'frame_media=' + auth.issueMediaToken())).statusCode, 401);
+  assert.equal((await remove(['keep-me'])).statusCode, 409);
+  assert.equal((await remove(['remove-me', 'keep-me'])).statusCode, 409);
+  play();
+  assert.equal((await remove(['remove-me'], original)).statusCode, 409);
+  live.pushLiveCast({ kind: 'photo', mimeType: 'image/jpeg', bytes: Buffer.from('temporary') });
+  assert.equal((await remove(['remove-me'])).statusCode, 409);
+  live.stopLiveCast();
+  assert.ok(store.getItem('remove-me'));
+  const active = slideshow.getCurrentPresentationId();
+  const result = await remove(['remove-me'], active);
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.json().trashed, ['remove-me']);
+  assert.ok(store.getTrashItem('remove-me'));
+  assert.equal(slideshow.getCurrent()[0]?.id, 'keep-me');
+  assert.equal((await remove(['remove-me'], active)).statusCode, 409);
+  assert.ok(store.getItem('keep-me'));
+  assert.equal((await app.inject({ method: 'POST', url: '/api/trash/restore', headers, payload: { ids: ['remove-me'] } })).statusCode, 200);
+  assert.ok(store.getItem('remove-me'));
+});

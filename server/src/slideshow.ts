@@ -38,7 +38,8 @@ let holding = false;
 let queueIds: string[] = [];
 let queueIndex = -1;
 let resumeAfterQueue = false;
-let sequenceShuffled = false;
+// Keep the submitted playlist order while shuffling its upcoming entries.
+let orderedQueueIds: string[] | undefined;
 // Editing the automatic rotation never changes favorite flags or saved playback settings.
 const skipped = new Set<string>();
 // A page change must not sort the whole library or advance the shuffle bag again.
@@ -68,7 +69,7 @@ function endSequence(): void {
   queueIds = [];
   queueIndex = -1;
   resumeAfterQueue = false;
-  sequenceShuffled = false;
+  orderedQueueIds = undefined;
 }
 
 export function clearQueue(): void {
@@ -327,7 +328,7 @@ export function playSequence(ids: string[], byId = new Map(listItems().map(item 
   queueIds = [...new Set(ids)];
   queueIndex = 0;
   resumeAfterQueue = false;
-  sequenceShuffled = false;
+  orderedQueueIds = undefined;
   manuallyCast = false;
   current = [byId.get(queueIds[0]!)!];
   emitQueue();
@@ -357,20 +358,27 @@ export function startSlideshow(): void {
 /** Re-evaluate timing after a config or library change. */
 export function refresh(): void {
   queuePreview = undefined;
+  // A hold pins a specific item. Deleting it releases the hold, but not a user pause.
+  if (holding && current[0] && !getItem(current[0].id)) setHold(false);
+  const partner = current[1] && getItem(current[1].id);
+  const partnerRemoved = current[1] && !partner;
   if (queueIds.length) {
     const active = new Set(listItems().map(item => item.id));
     const playingId = queueIds[queueIndex];
     // Entries removed before the playing one shift it left; count the survivors before it.
     const survivorsBefore = queueIds.slice(0, Math.max(0, queueIndex)).filter((id) => active.has(id)).length;
     queueIds = queueIds.filter((id) => active.has(id));
+    orderedQueueIds = orderedQueueIds?.filter(id => active.has(id));
     if (!queueIds.length) {
       endSequence();
       emitQueue();
     } else if (playingId !== undefined && queueIds.includes(playingId)) {
       queueIndex = queueIds.indexOf(playingId);
       current = [getItem(playingId)!];
+      if (partner) current.push(partner);
       emitQueue();
-      schedule();
+      if (partnerRemoved) show(false);
+      else schedule();
       return;
     } else {
       // The item on screen was removed: put the next surviving entry on screen now, so the
@@ -391,11 +399,12 @@ export function refresh(): void {
     return;
   }
 
+  const at = available.findIndex(item => item.id === current[0]?.id);
   if (current.length === 0) {
     startSlideshow();
-  } else if (!getItem(current[0]!.id) || (!manuallyCast && !available.some((item) => item.id === current[0]!.id))) {
-    // Removing a playing favorite must not leave a stale item on the TV.
-    pointer = Math.min(pointer, available.length - 1);
+  } else if (at < 0 && (!manuallyCast || !getItem(current[0]!.id))) {
+    // The next item slides into the deleted item's position. Wrap at the end.
+    pointer %= available.length;
     if (playbackOrder() === 'shuffle') {
       const id = shuffle.step(available.map((item) => item.id), current[0]?.id, 1);
       pointer = Math.max(0, available.findIndex((item) => item.id === id));
@@ -404,7 +413,12 @@ export function refresh(): void {
     current = selectAt(pointer, available);
     show(false);
   } else {
-    schedule();
+    // An earlier deletion or a new sort may have moved the current item.
+    if (at >= 0) pointer = at;
+    if (partnerRemoved) {
+      current = selectAt(pointer, available);
+      show(false);
+    } else schedule();
   }
 }
 
@@ -431,7 +445,7 @@ export function playbackQueue(limit: number, offset: number): PlaybackQueue {
   const { index, total, order } = queuePreview ??= lookahead();
   return {
     mode: queueIds.length ? 'sequence' : playbackOrder(),
-    shuffled: queueIds.length ? sequenceShuffled : playbackOrder() === 'shuffle',
+    shuffled: isShuffled(),
     currentId: current[0]?.id ?? null, index, total,
     upcoming: order.slice(offset, offset + limit), remaining: order.length, offset,
     ...(resumeAfterQueue ? { resumeAfterQueue: true } : {}),
@@ -452,6 +466,7 @@ export function enqueueItems(ids: string[]): number | null {
     queueIndex = 0;
   }
   queueIds = initial.concat(additions);
+  if (orderedQueueIds) orderedQueueIds = orderedQueueIds.concat(additions);
   if (!first) {
     current = [getItem(queueIds[0]!)!];
     show(true);
@@ -469,6 +484,7 @@ export function removeUpcoming(id: string): boolean {
     const at = queueIds.indexOf(id, queueIndex + 1);
     if (at < 0) return false;
     queueIds.splice(at, 1);
+    orderedQueueIds = orderedQueueIds?.filter(entry => entry !== id);
     if (resumeAfterQueue && queueIds.length === 1) endSequence();
   } else {
     if (!lookahead().order.includes(id)) return false;
@@ -499,10 +515,33 @@ export function jumpUpcoming(id: string): boolean {
 
 export function shuffleUpcoming(): void {
   if (queueIds.length) {
+    orderedQueueIds ??= queueIds;
     queueIds = queueIds.slice(0, queueIndex + 1).concat(shuffled(queueIds.slice(queueIndex + 1)));
-    sequenceShuffled = true;
   } else {
     sessionOrder = 'shuffle';
+    shuffle.reset();
+  }
+  emitQueue();
+}
+
+export function isShuffled(): boolean {
+  return queueIds.length ? orderedQueueIds !== undefined : playbackOrder() === 'shuffle';
+}
+
+/** Reorder what comes next without restarting the current presentation or its timer. */
+export function setShuffle(enabled: boolean): void {
+  if (enabled === isShuffled()) return;
+  if (enabled) return shuffleUpcoming();
+  if (orderedQueueIds) {
+    const playing = queueIds[queueIndex]!;
+    queueIds = orderedQueueIds;
+    orderedQueueIds = undefined;
+    queueIndex = queueIds.indexOf(playing);
+    // A finite shuffled queue may already have stopped at its last entry.
+    if (!timer && queueIndex < queueIds.length - 1) schedule();
+  } else {
+    // Ordered navigation resolves the current ID in the active sort on each step.
+    sessionOrder = 'ordered';
     shuffle.reset();
   }
   emitQueue();

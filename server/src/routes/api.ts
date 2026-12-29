@@ -56,7 +56,7 @@ import {
 import { controlFaceScan, enqueueFaceDetection, faceScanStatus, queueMissingScans } from '../media/faceJob.js';
 import { deleteAssetsForItems } from '../media/assets.js';
 import {
-  cast, next, previous, progress, getCurrent, refresh,
+  cast, next, previous, progress, getCurrent, getCurrentPresentationId, refresh,
   setPaused, setHold, isPaused, isHolding,
   playSequence,
 } from '../slideshow.js';
@@ -66,6 +66,7 @@ import * as gauth from '../integrations/googleAuth.js';
 import { computeStorage, invalidateStorageCache } from '../storage.js';
 import * as auth from '../auth.js';
 import { getDisplayPlayback } from '../displayPlayback.js';
+import { getActiveLiveCast } from '../liveCast.js';
 import { imageProcessingAvailable } from '../media/images.js';
 import { videoProcessingAvailable } from '../media/video.js';
 import { getDisplayPresence } from '../presence.js';
@@ -430,6 +431,14 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
   app.delete('/api/items', async (req, reply) => {
     const ids = mediaIds(req.body);
     if (!ids) return reply.code(400).send({ error: 'invalid media ids' });
+    // The display confirms one visible item. A remote skip, replay of the same
+    // file or live cast between confirmation and receipt invalidates the request.
+    // Admin library bulk edits do not target a presentation.
+    const { presentationId } = req.body as { presentationId?: unknown };
+    if (presentationId !== undefined && (
+      !presentationId || presentationId !== getCurrentPresentationId() || getActiveLiveCast()
+      || ids.length !== 1 || !getCurrent().some(item => item.id === ids[0])
+    )) return reply.code(409).send({ error: 'The displayed media changed.' });
     const missing = ids.filter((id) => !getItem(id));
     if (missing.length) return reply.code(404).send({ error: 'media not found', missing });
     const trashedAt = Date.now();

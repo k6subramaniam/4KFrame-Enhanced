@@ -356,3 +356,39 @@ test('remote reads initial playback state and toggles repeat through the existin
   assert.deepEqual(collected[7], { type: 'hold', holding: false });
   assert.equal(slideshow.isHolding(), false);
 });
+
+test('shuffle syncs without replaying the item or granting guest displays deletion rights', async t => {
+  const app = await buildApp();
+  const admin = await connectWs(app, 'frame_auth=' + encodeURIComponent(auth.issueToken()));
+  const guest = await connectWs(app);
+  t.after(async () => {
+    admin.ws.terminate();
+    guest.ws.terminate();
+    await app.close();
+  });
+  const presentation = slideshow.getCurrentPresentationId();
+  for (const client of [admin, guest]) {
+    client.ws.send(JSON.stringify({ type: 'displayHeartbeat' }));
+    const state = (await waitForCollected(client.messages, 3))[2];
+    assert.ok(state?.type === 'upNext');
+    assert.equal(state.canDelete, client === admin);
+    assert.equal(state.shuffled, false);
+  }
+
+  admin.ws.send(JSON.stringify({ type: 'shuffle', enabled: 'true' }));
+  admin.ws.send(JSON.stringify({ type: 'getPlaybackState' }));
+  await waitForCollected(admin.messages, 5);
+  assert.equal(slideshow.isShuffled(), false);
+
+  for (const enabled of [true, false]) {
+    const count = guest.messages.length;
+    admin.ws.send(JSON.stringify({ type: 'shuffle', enabled }));
+    const state = (await waitForCollected(guest.messages, count + 1)).at(-1);
+    assert.ok(state?.type === 'upNext');
+    assert.equal(state.shuffled, enabled);
+    assert.equal(state.canDelete, false);
+    assert.equal(slideshow.getCurrentPresentationId(), presentation);
+    assert.equal(store.getConfig().playbackOrder, 'ordered');
+  }
+  assert.ok(!guest.messages.some(event => event.type === 'queue'));
+});

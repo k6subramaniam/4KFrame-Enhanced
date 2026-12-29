@@ -36,6 +36,7 @@ import { initCastReceiver } from './cast.js';
 import { playbackBlockedStatusMessage, seekActiveVideo, syncVideoPlaybackProperties } from './videoPlayback.js';
 import { attachMediaGestures } from './gestures.js';
 import { createPlaybackPanel } from './playbackPanel.js';
+import { createPlayerActions } from './playerActions.js';
 import { framingBadge, manualFramingActive, PendingFraming, zoomBadgeText, zoomedKeyAction, zoomKeyText, type ManualFraming } from './framing.js';
 import { isMediaKeyDpadDevice, describeRemoteKey, isTvRemoteSignal, isSamsungRemoteSignal, registerTizenMediaKeys, remoteAction, playerRemoteAction, type RemoteAction } from './remoteKeys.js';
 import { controlIdleTimeouts, isSamsungTv, shouldRevealPlayerControls, RemotePointerGuard, POINTER_REVEAL_DELAY_MS, type ControlInput } from './controlIdle.js';
@@ -103,6 +104,19 @@ const mediaKeyDpad = ringCursor || isMediaKeyDpadDevice(navigator.userAgent, win
 const PLAYBACK_REPORT_INTERVAL_MS = 1_000;
 const DISPLAY_HEARTBEAT_MS = 5_000;
 const VIDEO_SEEK_SECONDS = 10;
+
+const playerActions = createPlayerActions({
+  current: () => {
+    if (liveCastActive || !activePresentationId || lastShowEvent?.presentationId !== activePresentationId) return;
+    const items = showingVideo
+      ? (videoSourceReady && lastVideoItem && !video.error && video.readyState >= 2 ? [lastVideoItem] : [])
+      : lastShowEvent.items.filter(item => visiblePhotoIds.includes(item.id));
+    if (items.length) return { presentationId: activePresentationId, items };
+  },
+  toggleShuffle: enabled => sendControl({ type: 'shuffle', enabled }),
+  mediaUrl: displayMediaUrl,
+  activity: registerPublicControlActivity,
+});
 
 const playbackPanel = createPlaybackPanel({
   app, video,
@@ -222,6 +236,7 @@ async function renderItems(items: MediaItem[], interactive: boolean, presentatio
   activePresentationId = presentationId;
   visiblePhotoIds = [];
   videoSourceReady = false;
+  playerActions.sync();
   stopMotion();
   const videoItem = items.find((i) => i.kind === 'video');
   if (videoItem) {
@@ -261,6 +276,7 @@ async function renderItems(items: MediaItem[], interactive: boolean, presentatio
 
   if (generation !== renderGeneration || liveCastActive) return;
   visiblePhotoIds = JSON.parse(toFrame.dataset.loadedMediaIds ?? '[]') as string[];
+  playerActions.sync();
   reportVisibleMedia();
 
   // Ken Burns motion only for single photos (not dual layout), and never while paused.
@@ -947,6 +963,7 @@ function startLiveCast(info: LiveCastInfo): void {
   playbackPanel.leaveClip();
   clearTimeout(liveCastTimer);
   liveCastActive = info;
+  playerActions.sync();
   syncEmptyFrame();
   renderGeneration += 1;
   visiblePhotoIds = [];
@@ -1042,6 +1059,7 @@ function handleEvent(event: FrameEvent): void {
       break;
     }
     case 'upNext':
+      playerActions.setState(event);
       playbackPanel.upNext(event);
       break;
     case 'show':
@@ -1118,6 +1136,8 @@ function handleEvent(event: FrameEvent): void {
 }
 
 video.addEventListener('loadedmetadata', () => reportVideoPlayback(true));
+video.addEventListener('loadeddata', playerActions.sync);
+video.addEventListener('error', playerActions.sync);
 video.addEventListener('loadeddata', paintPausedFrame);
 video.addEventListener('seeked', paintPausedFrame);
 // The browser is the authority on whether playback actually started — clear any
@@ -1417,7 +1437,7 @@ function hidePlayerControls(): void {
 function scheduleControlIdle(): void {
   if (!bottomController) return;
   clearControlIdleTimers();
-  if ((publicControls && !publicControls.hidden) || publicTimelineScrubbing) return;
+  if (playerActions.open || (publicControls && !publicControls.hidden) || publicTimelineScrubbing) return;
   const seconds = remotePreferences.settings.seconds;
   const focused = keyboardControlsActive && tvRemoteDetected;
   const hideMs = seconds ? seconds * 1000 : focused ? 15000 : controlTimeouts.hideMs;
@@ -1816,6 +1836,7 @@ function syncPublicVideoTimeline(): void {
 }
 
 function syncPublicControls(): void {
+  playerActions.sync();
   playbackPanel.sync();
   const zoom = document.getElementById('public-zoom-level');
   const mode = document.getElementById('public-media-mode');
@@ -2001,7 +2022,7 @@ function wirePublicControls(): void {
   // Prevent a synthesized activation after a playback key from waking the
   // just-dismissed controls. Explicit menu keyboard activation is still native.
   window.addEventListener('click', (e) => {
-    if (keyboardControlsActive) return;
+    if (keyboardControlsActive || playerActions.open) return;
     const guarded = !remotePointerGuard.allowsPointer(performance.now());
     // Slow TVs can deliver an extra activation even after the pointer guard
     // expires. The dock is inert behind the wheel. OK is handled on keydown.
@@ -2152,6 +2173,10 @@ function wireRemote(): void {
           if (remotePreferences.receive(action, 'Media Session · ' + name)) return;
           if (centre.active && (action === 'pause' || action === 'play')) return;
           if (deliveries.duplicate(action, 'session')) return;
+          if (playerActions.open) {
+            if (chromecastBrowser) playerActions.navigate(action);
+            return;
+          }
           centre.cancel();
           remotePointerGuard.noteRemote(performance.now());
           const binding = !remotePanMode && !menuActive() && remotePreferences.assignment(action);
@@ -2193,7 +2218,7 @@ function wireRemote(): void {
     if (!action || (!raw && !binding)) return;
     // Certain WebViews deliver only the release. Never repeat a keydown,
     // or turn a release from the settings menu into a playback command.
-    if (keyboardControlsActive || isPublicControlTarget(e.target)
+    if (playerActions.open || keyboardControlsActive || isPublicControlTarget(e.target)
         || (!binding && !['zoom-in', 'zoom-out', 'left', 'right', 'seek-forward', 'seek-back', 'play-pause', 'select'].includes(action))) return;
     if (deliveries.duplicate(action, 'key')) return;
     const centreKey = action === 'play-pause' || action === 'select';
@@ -2207,6 +2232,19 @@ function wireRemote(): void {
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const inControls = menuActive() || (bottomControllerVisible() && keyboardControlsActive && isPublicControlTarget(target));
     const raw = playerRemoteAction(e, samsungRemoteDetected, inControls, mediaKeyDpad);
+    if (playerActions.open) {
+      if (!raw && e.key !== 'Tab') return;
+      e.preventDefault();
+      // Dedicated transport keys must never confirm deletion. Only the
+      // Chromecast ring sends its centre button as a media command.
+      if (raw && raw !== 'select' && buttonFor(raw) === 'centre' && !chromecastBrowser) return;
+      if (chromecastBrowser && raw) {
+        pressed.add(playerRemoteAction(e, samsungRemoteDetected, false, mediaKeyDpad) ?? raw);
+        if (!e.repeat && deliveries.duplicate(raw, 'key')) return;
+      }
+      playerActions.navigate(e.key === 'Tab' ? (e.shiftKey ? 'shift-tab' : 'tab') : raw, e.repeat);
+      return;
+    }
     if (remotePreferences.receive(raw, (e.key || e.code || 'Key') + ' · ' + e.keyCode, e)) {
       e.preventDefault();
       return;
@@ -2511,6 +2549,7 @@ function connect(): void {
     pendingFraming.clear();
     setRemotePanMode(false);
     if (socket === ws) socket = null;
+    playerActions.setState();
     syncEmptyFrame();
     if (event?.code === 1008 && displayLogin && loginLink) {
       // A missing/expired sign-in cannot be repaired by an endless socket retry.
